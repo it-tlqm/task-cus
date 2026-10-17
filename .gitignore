@@ -19,6 +19,8 @@ dist/
 .env*.local
 .env.production
 .env.staging
+# UAT local env (chứa credential Supabase UAT — không bao giờ commit; mẫu ở .env.uat.example)
+.env.uat
 *.pem
 *.key
 *.cert

@@ -14,7 +14,7 @@
 - **Đăng nhập chấp nhận nhiều định dạng gõ** (tên đăng nhập hoặc mã cán bộ): không phân biệt hoa/thường; bỏ qua dấu `-`, `_`, `.`, khoảng trắng; bỏ tiền tố danh sách ("1.", "1)"); tự khớp các dạng đệm số 0 (`cb018` ↔ `cb0018`). Khớp trùng nhiều tài khoản → từ chối. Sai mật khẩu 10 lần/10 phút → tạm khóa 10 phút.
 - **Phân hệ Giao ban (bổ sung mới):** Số liệu giao ban / Nhập số liệu (phân công, có thể bật luồng Nháp → Gửi kiểm tra → Xác nhận) / Báo cáo giao ban (xuất Word theo mẫu, lưu phiên bản snapshot — đã lưu thì sửa số nguồn không đổi) / Cấu hình số liệu (49 chỉ tiêu, mốc lũy kế, chỉ tiêu giao — dành cho lãnh đạo/quản trị).
 - **Kiểm tra sức khỏe hệ thống:** `GET /api/health` trả trạng thái DB + **mã commit đang chạy** (dùng đối chiếu phiên bản khi nghiệm thu).
-- **Tài liệu mới cần đọc kèm:** `GIAO_BAN_SO_LIEU_PHASE1_PHAN_TICH.md` · `ANH_XA_BIEU_MAU_DANH_GIA.md` (bản 2 — đính chính; thay tên cũ `KPI_2C_2D_2E_ANH_XA_CONG_THUC.md`) · `PHAN_LOAI_XAC_NHAN_49_CHI_TIEU.md` · `TRANG_THAI_YC_01_25.md` · `DE_XUAT_MOI_TRUONG_UAT.md` · `RA_SOAT_AN_TOAN_DANG_NHAP_VA_PHAN_QUYEN.md`.
+- **Tài liệu mới cần đọc kèm:** `GIAO_BAN_SO_LIEU_PHASE1_PHAN_TICH.md` · `ANH_XA_BIEU_MAU_DANH_GIA.md` (bản 2 — đính chính; thay tên cũ `KPI_2C_2D_2E_ANH_XA_CONG_THUC.md`) · `PHAN_LOAI_XAC_NHAN_49_CHI_TIEU.md` · `TRANG_THAI_YC_01_25.md` · `DE_XUAT_MOI_TRUONG_UAT.md` · `RA_SOAT_AN_TOAN_DANG_NHAP_VA_PHAN_QUYEN.md` · `UAT_GIAI_DOAN_A_BAN_GIAO.md`.
 
 ### Cập nhật tiếp ngày 17/10/2026 (đợt 2 — sau rà soát lại toàn bộ `Dữ liệu.zip`)
 
@@ -25,6 +25,11 @@
 - **Đề xuất môi trường UAT riêng:** chỉ đề xuất (Supabase project #2 + Vercel Preview scoped) → `DE_XUAT_MOI_TRUONG_UAT.md`. **Chưa tạo/migrate/seed.**
 - **Cập nhật YC:** bổ sung nội dung 6 mã YC-10/15/17/23/24/25 → `TRANG_THAI_YC_01_25.md`.
 - **Gói công việc tiếp theo đề xuất (duy nhất 1 gói):** thiết lập **môi trường UAT độc lập** để nghiệm thu an toàn (tiêu chí nghiệm thu chi tiết trong doc UAT).
+
+### Cập nhật 17/10/2026 (Giai đoạn A — chuẩn bị UAT trên nhánh riêng)
+
+- **Giai đoạn A của gói UAT đã chuẩn bị xong trên nhánh `chore/uat-isolation` (CHƯA push):** guard chống nhầm DB 4 lớp (fail-closed), bộ script `npm run uat:migrate/seed/reset` (migrate dry-run mặc định, reset cần `--yes` + dấu `uat_marker`), selftest 20 test PASS, `.env.uat.example`, lớp runtime chặn Preview thiếu biến (`assertPreviewIsolation`).
+- **Chưa tạo tài nguyên cloud, chưa migrate/seed, chưa đổi Production.** Chi tiết bàn giao 8 mục + checklist nghiệm thu 14 điểm + 2 bài test bảo mật bắt buộc: `UAT_GIAI_DOAN_A_BAN_GIAO.md`.
 
 ---
 

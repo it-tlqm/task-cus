@@ -12,7 +12,12 @@
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
     "prisma:migrate": "prisma migrate dev",
-    "seed": "tsx prisma/seed.ts"
+    "seed": "tsx prisma/seed.ts",
+    "uat:selftest": "tsx scripts/uat-guard-selftest.ts",
+    "uat:guard": "tsx --env-file=.env.uat scripts/uat-guard.ts",
+    "uat:migrate": "tsx --env-file=.env.uat scripts/uat-migrate.ts",
+    "uat:seed": "tsx --env-file=.env.uat scripts/uat-seed.ts",
+    "uat:reset": "tsx --env-file=.env.uat scripts/uat-reset.ts"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

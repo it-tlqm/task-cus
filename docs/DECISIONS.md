@@ -124,3 +124,12 @@ Tài liệu này ghi lại các quyết định kiến trúc kỹ thuật quan t
 - **Bối cảnh:** Nghiệm thu hiện chạy trên hệ thống thật (Vercel + Supabase Production); cần nơi thử an toàn, reset được, không đụng dữ liệu thật.
 - **Quyết định (đề xuất):** Tạo **1 project Supabase thứ hai (UAT)** + **Preview Deployment của Vercel** với bộ biến môi trường **Preview-only** (`DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET` riêng); **cấm** sao chép dữ liệu cá nhân/điểm thật vào UAT; có script reset riêng chỉ chạy theo env UAT; kiểm tra chống nhầm Production trước mỗi lệnh. Chi tiết + tiêu chí nghiệm thu tại `docs/DE_XUAT_MOI_TRUONG_UAT.md`.
 - **Hệ quả:** Chờ đơn vị duyệt mới thiết lập; trong lúc chờ, mọi nghiệm thu/ghi thử vẫn hạn chế trên hệ thống thật.
+
+---
+
+### ADR-013: Cơ chế chống nhầm môi trường UAT/Production — fail-closed 4 lớp (Giai đoạn A)
+- **Trạng thái:** ACCEPTED (đã chuẩn bị mã nguồn trên nhánh `chore/uat-isolation`; CHƯA merge, CHƯA push, CHƯA tạo tài nguyên cloud)
+- **Ngày:** 17/10/2026
+- **Bối cảnh:** Vercel auto-deploy `main` lên Production. Cần UAT độc lập nhưng không được để bất kỳ lệnh/tiến trình nào âm thầm trỏ vào DB Production — đặc biệt khi Preview thiếu biến có thể thừa hưởng credential Production, và `tsx` tự nạp `.env` khi chạy script.
+- **Quyết định:** (1) Không tin `NODE_ENV`/`VERCEL_ENV` để xác định DB an toàn — dùng dấu nhận diện tường minh: `APP_ENV=uat` + allowlist `UAT_DB_PROJECT_REFS` + denylist `PRODUCTION_DB_PROJECT_REFS` + dấu tầng DB (`uat_marker`); (2) mọi thao tác ghi UAT đi qua script có guard (`npm run uat:migrate|seed|reset`), migrate mặc định dry-run, reset cần `--yes`; (3) lớp runtime `assertPreviewIsolation()` trong `src/server/db.ts`: trên Vercel Preview app TỪ CHỐI khởi động nếu không đạt kiểm tra (Production/local không ảnh hưởng); (4) không in connection string đầy đủ — chỉ dạng đã che mật khẩu; (5) reset từ chối nếu DB không có dấu UAT kể cả khi truyền nhầm tham số.
+- **Hệ quả:** Preview Deployment không xác định được môi trường UAT sẽ fail-closed (kể cả nhánh tính năng sau này — đúng chính sách, tránh âm thầm nối Production). Giai đoạn B (tạo Supabase UAT + env Preview + push + migrate + seed + nghiệm thu) chỉ thực hiện khi người dùng xác nhận; chi tiết: `docs/UAT_GIAI_DOAN_A_BAN_GIAO.md`.

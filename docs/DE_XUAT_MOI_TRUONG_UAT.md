@@ -2,6 +2,12 @@
 
 **Ngày:** 17/10/2026 · **Trạng thái:** ĐỀ XUẤT, chờ duyệt. **Chưa tạo project, chưa migration, chưa seed, chưa đổi bất kỳ cấu hình nào.**
 
+> **Cập nhật 17/10/2026 (Giai đoạn A):** người dùng đã duyệt gói UAT kèm điều kiện; phần chuẩn bị kỹ thuật
+> (guard chống nhầm DB 4 lớp, script `uat:migrate/seed/reset` an toàn, `.env.uat.example`, lớp runtime chặn
+> Preview thiếu biến) đã hoàn tất **trên nhánh riêng** `chore/uat-isolation` — xem
+> `docs/UAT_GIAI_DOAN_A_BAN_GIAO.md`. Tài nguyên cloud vẫn **chưa** được tạo; văn bản này giữ nguyên giá trị
+> làm đề xuất gốc.
+
 ## 1. Vì sao cần môi trường UAT riêng
 
 - Nghiệm thu hiện đang chạy trên **hệ thống thật** (`https://task-cus.vercel.app` + Supabase Production): mọi thao tác thử nhập liệu/đăng nhập đều ghi vào CSDL thật (audit, tài khoản, số liệu) — dù hiện **0 số liệu nghiệp vụ** nhưng vẫn rủi ro khi thử nghiệm sâu.
