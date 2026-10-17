@@ -27,6 +27,9 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Nhận diện môi trường UAT trên giao diện (Giai đoạn B0): chỉ hiển thị khi APP_ENV=uat
+  // (dấu nhận diện do Preview UAT đặt). Production/local không có biến này => không hiển thị.
+  const isUatEnv = (process.env.APP_ENV || "").trim().toLowerCase() === "uat";
   return (
     <html lang="vi">
       <head>
@@ -38,6 +41,11 @@ export default function RootLayout({
         />
       </head>
       <body className={`${inter.className} bg-app-bg text-on-surface antialiased min-h-screen`}>
+        {isUatEnv && (
+          <div className="w-full bg-amber-400 text-neutral-900 text-center text-xs font-semibold py-1 px-2">
+            MÔI TRƯỜNG UAT — DỮ LIỆU MÔ PHỎNG PHỤC VỤ KIỂM THỬ, KHÔNG PHẢI SỐ LIỆU CHÍNH THỨC
+          </div>
+        )}
         <AppShell>
           {children}
         </AppShell>

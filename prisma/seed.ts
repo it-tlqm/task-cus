@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { randomBytes } from "node:crypto";
 
 const prisma = new PrismaClient();
 
@@ -247,23 +248,30 @@ async function main() {
   }
 
   // 8. Accounts & Role Grants
-  const passwordHash = await bcrypt.hash("demo123", 10);
+  // Mật khẩu DEMO KHÔNG hardcode trong mã nguồn (yêu cầu an toàn giai đoạn B0):
+  //  - Ưu tiên biến môi trường SEED_DEMO_PASSWORD (quản lý ngoài git, ví dụ trong .env.uat).
+  //  - Không đặt biến: sinh ngẫu nhiên riêng cho từng tài khoản và IN RA MỘT LẦN ở cuối tiến trình.
+  const seedDemoPassword = (process.env.SEED_DEMO_PASSWORD || "").trim();
+  if (seedDemoPassword && seedDemoPassword.length < 8) {
+    throw new Error("SEED_DEMO_PASSWORD phải dài ít nhất 8 ký tự.");
+  }
+  const demoCredentials: Array<{ username: string; password: string }> = [];
+  const createDemoAccount = async (personId: string, username: string) => {
+    const plain = seedDemoPassword || randomBytes(9).toString("base64url");
+    const passwordHash = await bcrypt.hash(plain, 10);
+    const account = await prisma.account.create({ data: { personId, username, passwordHash } });
+    demoCredentials.push({
+      username,
+      password: seedDemoPassword ? "(theo SEED_DEMO_PASSWORD — không in giá trị)" : plain,
+    });
+    return account;
+  };
 
-  const accLeader = await prisma.account.create({
-    data: { personId: personLeader.id, username: "lanhdao", passwordHash },
-  });
-  const accOfficerA = await prisma.account.create({
-    data: { personId: personOfficerA.id, username: "truongnhom_a", passwordHash },
-  });
-  const accOfficerA2 = await prisma.account.create({
-    data: { personId: personOfficerA2.id, username: "canbo_a", passwordHash },
-  });
-  const accOfficerB = await prisma.account.create({
-    data: { personId: personOfficerB.id, username: "canbo_b", passwordHash },
-  });
-  const accAdmin = await prisma.account.create({
-    data: { personId: personOfficerD.id, username: "admin", passwordHash },
-  });
+  const accLeader = await createDemoAccount(personLeader.id, "lanhdao");
+  const accOfficerA = await createDemoAccount(personOfficerA.id, "truongnhom_a");
+  const accOfficerA2 = await createDemoAccount(personOfficerA2.id, "canbo_a");
+  const accOfficerB = await createDemoAccount(personOfficerB.id, "canbo_b");
+  const accAdmin = await createDemoAccount(personOfficerD.id, "admin");
 
   await prisma.roleGrant.createMany({
     data: [
@@ -615,6 +623,15 @@ async function main() {
   });
 
   console.log("Seeding completed successfully with 5 groups, 48 activity templates, org units, people, roles, and demo tasks!");
+
+  console.log("\n=============== TÀI KHOẢN DEMO (chỉ dùng cho DEMO/UAT, không phải hệ thống thật) ===============");
+  for (const c of demoCredentials) {
+    console.log(` - ${c.username}  |  mật khẩu: ${c.password}`);
+  }
+  if (!seedDemoPassword) {
+    console.log("(Mật khẩu sinh ngẫu nhiên, chỉ hiển thị MỘT LẦN tại đây — lưu vào nơi quản lý bí mật, KHÔNG commit vào git.)");
+  }
+  console.log("===============================================================================================");
 }
 
 main()

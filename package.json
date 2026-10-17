@@ -14,8 +14,10 @@
     "prisma:migrate": "prisma migrate dev",
     "seed": "tsx prisma/seed.ts",
     "uat:selftest": "tsx scripts/uat-guard-selftest.ts",
+    "uat:selftest:storage": "tsx scripts/uat-storage-selftest.ts",
     "uat:guard": "tsx --env-file=.env.uat scripts/uat-guard.ts",
     "uat:migrate": "tsx --env-file=.env.uat scripts/uat-migrate.ts",
+    "uat:bootstrap": "tsx --env-file=.env.uat scripts/uat-bootstrap.ts",
     "uat:seed": "tsx --env-file=.env.uat scripts/uat-seed.ts",
     "uat:reset": "tsx --env-file=.env.uat scripts/uat-reset.ts"
   },

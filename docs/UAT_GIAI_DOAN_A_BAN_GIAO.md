@@ -7,6 +7,12 @@
 > **CHƯA** push nhánh lên origin. Mọi bước thao tác cloud là hướng dẫn thủ công (mục 5).
 > Bối cảnh/đề xuất gốc: `docs/DE_XUAT_MOI_TRUONG_UAT.md`.
 
+> ⚠️ **CẬP NHẬT GIAI ĐOẠN B0 (18/10/2026) — một phần nội dung bên dưới đã được thay thế:**
+> `uat:seed` thường **KHÔNG còn xoá dữ liệu** (tách riêng `uat:bootstrap` / `uat:seed` / `uat:reset`; reset cần
+> `--yes` + `--confirm-ref <ref>`; dấu `uat_marker` được tạo trước mọi thao tác xoá). Storage đã bỏ fallback
+> Production; denylist luôn chứa ref Production đã biết; mật khẩu DEMO không còn hardcode. Bàn giao mới nhất:
+> `docs/UAT_GIAI_DOAN_B0_HARDEN.md`. Mọi thao tác cloud vẫn **CHƯA** thực hiện.
+
 ---
 
 ## 1. Nhánh và trạng thái Git

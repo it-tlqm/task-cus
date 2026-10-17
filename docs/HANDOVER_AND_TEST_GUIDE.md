@@ -14,7 +14,7 @@
 - **Đăng nhập chấp nhận nhiều định dạng gõ** (tên đăng nhập hoặc mã cán bộ): không phân biệt hoa/thường; bỏ qua dấu `-`, `_`, `.`, khoảng trắng; bỏ tiền tố danh sách ("1.", "1)"); tự khớp các dạng đệm số 0 (`cb018` ↔ `cb0018`). Khớp trùng nhiều tài khoản → từ chối. Sai mật khẩu 10 lần/10 phút → tạm khóa 10 phút.
 - **Phân hệ Giao ban (bổ sung mới):** Số liệu giao ban / Nhập số liệu (phân công, có thể bật luồng Nháp → Gửi kiểm tra → Xác nhận) / Báo cáo giao ban (xuất Word theo mẫu, lưu phiên bản snapshot — đã lưu thì sửa số nguồn không đổi) / Cấu hình số liệu (49 chỉ tiêu, mốc lũy kế, chỉ tiêu giao — dành cho lãnh đạo/quản trị).
 - **Kiểm tra sức khỏe hệ thống:** `GET /api/health` trả trạng thái DB + **mã commit đang chạy** (dùng đối chiếu phiên bản khi nghiệm thu).
-- **Tài liệu mới cần đọc kèm:** `GIAO_BAN_SO_LIEU_PHASE1_PHAN_TICH.md` · `ANH_XA_BIEU_MAU_DANH_GIA.md` (bản 2 — đính chính; thay tên cũ `KPI_2C_2D_2E_ANH_XA_CONG_THUC.md`) · `PHAN_LOAI_XAC_NHAN_49_CHI_TIEU.md` · `TRANG_THAI_YC_01_25.md` · `DE_XUAT_MOI_TRUONG_UAT.md` · `RA_SOAT_AN_TOAN_DANG_NHAP_VA_PHAN_QUYEN.md` · `UAT_GIAI_DOAN_A_BAN_GIAO.md`.
+- **Tài liệu mới cần đọc kèm:** `GIAO_BAN_SO_LIEU_PHASE1_PHAN_TICH.md` · `ANH_XA_BIEU_MAU_DANH_GIA.md` (bản 2 — đính chính; thay tên cũ `KPI_2C_2D_2E_ANH_XA_CONG_THUC.md`) · `PHAN_LOAI_XAC_NHAN_49_CHI_TIEU.md` · `TRANG_THAI_YC_01_25.md` · `DE_XUAT_MOI_TRUONG_UAT.md` · `RA_SOAT_AN_TOAN_DANG_NHAP_VA_PHAN_QUYEN.md` · `UAT_GIAI_DOAN_A_BAN_GIAO.md` · `UAT_GIAI_DOAN_B0_HARDEN.md`.
 
 ### Cập nhật tiếp ngày 17/10/2026 (đợt 2 — sau rà soát lại toàn bộ `Dữ liệu.zip`)
 
@@ -30,6 +30,15 @@
 
 - **Giai đoạn A của gói UAT đã chuẩn bị xong trên nhánh `chore/uat-isolation` (CHƯA push):** guard chống nhầm DB 4 lớp (fail-closed), bộ script `npm run uat:migrate/seed/reset` (migrate dry-run mặc định, reset cần `--yes` + dấu `uat_marker`), selftest 20 test PASS, `.env.uat.example`, lớp runtime chặn Preview thiếu biến (`assertPreviewIsolation`).
 - **Chưa tạo tài nguyên cloud, chưa migrate/seed, chưa đổi Production.** Chi tiết bàn giao 8 mục + checklist nghiệm thu 14 điểm + 2 bài test bảo mật bắt buộc: `UAT_GIAI_DOAN_A_BAN_GIAO.md`.
+
+### Cập nhật 18/10/2026 (Giai đoạn B0 — harden trước khi kết nối cloud)
+
+- **Tách cơ chế dữ liệu UAT thành 3 lệnh độc lập:** `npm run uat:bootstrap` (khởi tạo lần đầu — chỉ chạy trên DB trắng, không phá hủy, tạo dấu `uat_marker` TRƯỚC mọi thao tác xoá) · `npm run uat:seed` (bổ sung idempotent — **KHÔNG xoá dữ liệu đang có**, chạy lại không tạo trùng) · `npm run uat:reset -- --yes --confirm-ref <ref>` (thao tác phá hủy **độc lập**, cần dấu `uat_marker` + xác nhận kép; sau reset phải bootstrap lại).
+- **Storage bỏ hoàn toàn fallback Production:** thiếu cấu hình ⇒ lỗi cấu hình an toàn (không tự dùng URL cũ); UAT đợt đầu đặt `STORAGE_DRIVER="disabled"` (tắt lưu tệp chủ đích); Preview/UAT từ chối URL Storage Production đã biết.
+- **Mật khẩu DEMO không còn hardcode:** seed dùng `SEED_DEMO_PASSWORD` (quản lý riêng ngoài git) hoặc sinh ngẫu nhiên và in **một lần** khi chạy; tài liệu/git không lưu giá trị.
+- **Guard mở rộng:** denylist luôn chứa ref Production đã biết (kể cả khi biến môi trường trống); `uat:migrate` có preflight + kiểm tra kết nối DIRECT_URL (gợi ý Session Pooler khi máy thiếu IPv6); selftest **56 + 17 test PASS**; typecheck + build PASS.
+- **Giao diện UAT:** banner "MÔI TRƯỜNG UAT — DỮ LIỆU MÔ PHỎNG…" chỉ hiển thị khi `APP_ENV=uat` (Preview UAT).
+- **Chưa thực hiện thao tác cloud nào trong B0.** Chi tiết bàn giao 8 mục + bước tạo Supabase/Vercel: `UAT_GIAI_DOAN_B0_HARDEN.md`.
 
 ---
 
@@ -98,7 +107,7 @@
 ## IV. KỊCH BẢN KIỂM THỬ TỪNG BƯỚC CHO NGƯỜI DÙNG (UAT TEST STEPS)
 
 ### KỊCH BẢN 1: LÃNH ĐẠO ĐƠN VỊ ĐIỀU HÀNH & XUẤT BÁO CÁO EXCEL
-1. **Đăng nhập:** Mở trình duyệt vào `http://localhost:3000/login`, nhập `lanhdao` / `demo123`.
+1. **Đăng nhập:** Mở trình duyệt vào `http://localhost:3000/login`, nhập `lanhdao` với mật khẩu demo (giá trị in ra một lần khi chạy seed/bootstrap — không lưu trong tài liệu).
 2. **Kiểm tra Dashboard:** Hệ thống tự động chuyển vào `/dashboard`. Kiểm tra 4 thẻ KPI tổng quan (Tổng nhiệm vụ, Tỷ lệ hoàn thành, Đúng hạn, Chậm tiến độ).
 3. **Kiểm tra Xuất Excel:**
    - Vào menu **Báo cáo & Thống kê** (`/reports`).
@@ -111,7 +120,7 @@
 ---
 
 ### KỊCH BẢN 2: TRƯỞNG BỘ PHẬN ĐIỀU HÀNH & GIAO VIỆC
-1. **Đăng nhập:** Đăng xuất hoặc mở tab ẩn danh mới, đăng nhập tài khoản `truongnhom_a` / `demo123`.
+1. **Đăng nhập:** Đăng xuất hoặc mở tab ẩn danh mới, đăng nhập tài khoản `truongnhom_a` với mật khẩu demo (giá trị in ra khi chạy seed/bootstrap).
 2. **Kiểm tra Kế hoạch:** Vào `/plans`, xem kế hoạch công tác của Đội Nghiệp vụ A.
 3. **Phân công & Phối hợp:** Vào `/tasks`, chọn 1 nhiệm vụ. Xem danh sách người chủ trì và các cán bộ phối hợp (multi-assignee).
 4. **Quản lý lùi hạn chót:** Nếu cán bộ gửi yêu cầu lùi hạn, Trưởng bộ phận vào mục duyệt hạn: Hệ thống bảo toàn nguyên vẹn `originalDeadline` (hạn gốc), chỉ gia hạn ngày kết thúc thực tế kèm ghi chú phê duyệt.
@@ -119,7 +128,7 @@
 ---
 
 ### KỊCH BẢN 3: CÁN BỘ CÔNG CHỨC TÁC NGHIỆP & 1-CHẠM KHÔNG PHÁT SINH
-1. **Đăng nhập:** Đăng nhập tài khoản `canbo_a` / `demo123`.
+1. **Đăng nhập:** Đăng nhập tài khoản `canbo_a` với mật khẩu demo (giá trị in ra khi chạy seed/bootstrap).
 2. **Quản lý Việc của tôi:**
    - Vào `/my-work`. Cán bộ thấy danh sách 3 đến 6 đầu việc thực tế trong tuần (không bị ép buộc checklist tĩnh 48 dòng).
    - Thử kéo thanh tiến độ hoặc cập nhật tình trạng công việc lên 100%. Nhiệm vụ chuyển trạng thái `WAITING_REVIEW` (Chờ nghiệm thu).
@@ -139,14 +148,14 @@
 2. **Thử nghiệm Truy cập chéo bộ phận (Scope Guard Anti-IDOR):**
    - Cán bộ Đội A không thể sửa hay xem nhiệm vụ của Đội B. Mọi hành vi can thiệp chéo đều bị chặn lại và hệ thống tự động ghi nhật ký `IDOR_ATTEMPT_BLOCKED` vào cơ sở dữ liệu.
 3. **Thử nghiệm Quản trị viên kỹ thuật:**
-   - Đăng nhập `admin` / `demo123`.
+   - Đăng nhập `admin` với mật khẩu demo (giá trị in ra khi chạy seed/bootstrap).
    - Vào `/admin/audit` để xem toàn bộ lịch sử kiểm toán bảo mật.
    - Khi Admin cố truy cập API nhiệm vụ nghiệp vụ (`/api/tasks`), hệ thống trả về HTTP 403 Forbidden để bảo vệ bí mật công tác nghiệp vụ.
 
 ---
 
 ### KỊCH BẢN 5: QUẢN TRỊ VIÊN THIẾT KẾ BIỂU MẪU ĐỘNG (DYNAMIC FORM BUILDER)
-1. **Đăng nhập:** Đăng nhập `admin` / `demo123`.
+1. **Đăng nhập:** Đăng nhập `admin` với mật khẩu demo (giá trị in ra khi chạy seed/bootstrap).
 2. **Mở trình thiết kế:** Vào `/admin/forms`.
 3. **Tạo & Phát hành phiên bản mới:**
    - Thêm trường dữ liệu (ví dụ: *Biển số xe*, *Số container*, *Tình trạng seal*).

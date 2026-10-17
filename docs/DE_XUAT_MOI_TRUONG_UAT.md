@@ -7,6 +7,12 @@
 > Preview thiếu biến) đã hoàn tất **trên nhánh riêng** `chore/uat-isolation` — xem
 > `docs/UAT_GIAI_DOAN_A_BAN_GIAO.md`. Tài nguyên cloud vẫn **chưa** được tạo; văn bản này giữ nguyên giá trị
 > làm đề xuất gốc.
+>
+> **Cập nhật 18/10/2026 (Giai đoạn B0):** gói harden trước khi kết nối cloud đã xong trên nhánh
+> `chore/uat-isolation` — seed thường **không xoá dữ liệu** (`uat:bootstrap`/`uat:seed`/`uat:reset` tách biệt),
+> Storage **bỏ fallback Production** (thiếu cấu hình ⇒ lỗi an toàn), denylist luôn chứa ref Production đã biết,
+> mật khẩu DEMO không hardcode, selftest **56 + 17 PASS**, typecheck/build PASS. Chi tiết:
+> `docs/UAT_GIAI_DOAN_B0_HARDEN.md`.
 
 ## 1. Vì sao cần môi trường UAT riêng
 

@@ -1,15 +1,21 @@
 /**
- * UAT GUARD — chốt chặn chống chạy nhầm lên Production (Giai đoạn A — nhánh chore/uat-isolation).
+ * UAT GUARD — chốt chặn chống chạy nhầm lên Production (nhánh chore/uat-isolation).
  *
  * Nguyên tắc: fail-closed — không nhận diện được môi trường UAT thì TỪ CHỐI thực thi.
- * - Kiểm tra tĩnh (không kết nối): APP_ENV=uat, allowlist/denylist project ref, DATABASE_URL cùng project DIRECT_URL.
+ * - Kiểm tra tĩnh (không kết nối): APP_ENV=uat, allowlist/denylist project ref (denylist luôn
+ *   gồm ref Production đã biết), DATABASE_URL cùng project DIRECT_URL.
  * - Không in đầy đủ chuỗi kết nối (mật khẩu bị che).
- * - Hàm clearAllDemoTables() được dùng chung bởi uat-seed và uat-reset.
+ * - Vai trò các hàm (Giai đoạn B0):
+ *     · uat:bootstrap  → ensureUatMarker (tạo dấu TRƯỚC mọi thao tác ghi/xoá) + seed nền + dữ liệu mô phỏng
+ *     · uat:seed       → requireUatMarker (chỉ bổ sung idempotent, KHÔNG xoá)
+ *     · uat:reset      → requireUatMarker + checkResetConfirmation + clearAllDemoTables + dropUatMarker
+ *   clearAllDemoTables() CHỈ được dùng bởi uat-reset — seed thường không bao giờ gọi hàm này.
  *
  * Dùng CLI:
  *   npx tsx --env-file=.env.uat scripts/uat-guard.ts            # kiểm tra tĩnh
  *   npx tsx --env-file=.env.uat scripts/uat-guard.ts --connect  # + kiểm tra DB (dấu uat_marker, số tài khoản)
  */
+import { spawnSync } from "node:child_process";
 import { PrismaClient } from "@prisma/client";
 import {
   describeUatGuard,
@@ -31,7 +37,7 @@ export function guardFromProcessEnv(): UatGuardResult {
   });
 }
 
-/** Kiểm tra + in báo cáo; nếu không đạt thì thoát với mã lỗi (dùng cho uat-migrate/uat-seed/uat-reset). */
+/** Kiểm tra + in báo cáo; nếu không đạt thì thoát với mã lỗi (dùng cho uat-migrate/bootstrap/seed/reset). */
 export function guardOrExit(): UatGuardResult {
   const result = guardFromProcessEnv();
   console.log(describeUatGuard(result));
@@ -46,7 +52,31 @@ export function createUatClient(): PrismaClient {
   return new PrismaClient({ log: ["error"] });
 }
 
-/** Đọc dấu nhận diện UAT ở tầng DB (bảng uat_marker do seed UAT tạo). */
+/** Chạy script con bằng tsx, kế thừa nguyên biến môi trường của tiến trình đã qua guard. */
+export function runTsxScript(scriptPath: string): void {
+  console.log(`   -> chạy: npx tsx ${scriptPath}`);
+  const child = spawnSync("npx", ["tsx", scriptPath], {
+    stdio: "inherit",
+    shell: true,
+    env: process.env,
+  });
+  if (child.status !== 0) {
+    throw new Error(`Script ${scriptPath} thất bại (exit ${child.status ?? "?"}).`);
+  }
+}
+
+/** Bảng đã tồn tại trong schema public? (kiểm tra trước mọi thao tác phụ thuộc bảng) */
+export async function tableExists(prisma: PrismaClient, tableName: string): Promise<boolean> {
+  if (!/^[a-z_][a-z0-9_]*$/.test(tableName)) {
+    throw new Error(`Tên bảng không hợp lệ (chỉ nhận snake_case): ${tableName}`);
+  }
+  const rows = await prisma.$queryRawUnsafe<Array<{ t: string | null }>>(
+    `SELECT to_regclass('public.${tableName}')::text AS t`
+  );
+  return Boolean(rows[0]?.t);
+}
+
+/** Đọc dấu nhận diện UAT ở tầng DB (bảng uat_marker do uat:bootstrap tạo). */
 export async function readUatMarker(
   prisma: PrismaClient
 ): Promise<{ tableExists: boolean; value: string | null }> {
@@ -62,7 +92,10 @@ export async function readUatMarker(
   }
 }
 
-/** Tạo (idempotent) bảng dấu UAT và ghi giá trị 'uat' — gọi trong uat-seed. */
+/**
+ * Tạo (idempotent) bảng dấu UAT và ghi giá trị 'uat' — CHỈ gọi trong uat:bootstrap,
+ * và phải gọi TRƯỚC mọi thao tác ghi/xoá của seed nền để luôn xác minh đúng DB trước.
+ */
 export async function ensureUatMarker(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
     `CREATE TABLE IF NOT EXISTS uat_marker (key TEXT PRIMARY KEY, value TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`
@@ -77,19 +110,51 @@ export async function ensureUatMarker(prisma: PrismaClient): Promise<void> {
 }
 
 /**
- * Yêu cầu DB PHẢI có dấu uat_marker='uat' — dùng cho uat-reset.
- * DB Production không có bảng này => reset từ chối chạy kể cả khi truyền nhầm tham số.
+ * Yêu cầu DB PHẢI có dấu uat_marker='uat' — dùng cho uat-seed (bổ sung) và uat-reset.
+ * DB Production/DB trắng/DB lạ không có dấu này => bị từ chối kể cả khi truyền nhầm tham số.
  */
 export async function requireUatMarker(prisma: PrismaClient): Promise<void> {
   const marker = await readUatMarker(prisma);
   if (!marker.tableExists) {
     throw new Error(
-      "DB chưa có bảng dấu uat_marker — đây không phải DB UAT đã seed. Chạy `npm run uat:seed` trước. TỪ CHỐI."
+      "DB chưa có bảng dấu uat_marker — đây không phải DB UAT đã bootstrap. Chạy `npm run uat:bootstrap` trước (chỉ hợp lệ trên DB trắng). TỪ CHỐI."
     );
   }
   if (marker.value !== UAT_MARKER_VALUE) {
     throw new Error(`Dấu UAT trong DB không đúng (value=${marker.value ?? "NULL"}). TỪ CHỐI.`);
   }
+}
+
+/**
+ * Xoá dấu UAT khỏi DB (chỉ dùng trong uat:reset — sau reset DB trở về trạng thái trắng,
+ * muốn dùng lại phải chạy uat:bootstrap; reset lần hai trên DB trắng sẽ bị từ chối vì thiếu dấu).
+ */
+export async function dropUatMarker(prisma: PrismaClient): Promise<void> {
+  await prisma.$executeRawUnsafe(`DROP TABLE IF EXISTS uat_marker`);
+}
+
+/**
+ * Kiểm tra xác nhận reset (thuần — kiểm thử được không cần DB):
+ * bắt buộc ĐỒNG THỜI --yes VÀ --confirm-ref <project-ref> khớp ref nhận diện.
+ */
+export function checkResetConfirmation(
+  args: string[],
+  detectedRef: string | null
+): { ok: boolean; errors: string[] } {
+  const errors: string[] = [];
+  if (!args.includes("--yes")) {
+    errors.push("Thiếu cờ --yes (xác nhận thao tác phá hủy dữ liệu UAT).");
+  }
+  const idx = args.indexOf("--confirm-ref");
+  const provided = idx >= 0 ? (args[idx + 1] || "").trim().toLowerCase() : "";
+  if (!provided) {
+    errors.push("Thiếu --confirm-ref <project-ref> (gõ lại đúng project ref hiển thị để xác nhận).");
+  } else if (!detectedRef) {
+    errors.push("Không nhận diện được project ref của DB — không cho phép reset.");
+  } else if (provided !== detectedRef.toLowerCase()) {
+    errors.push(`--confirm-ref "${provided}" KHÔNG khớp project ref nhận diện "${detectedRef}".`);
+  }
+  return { ok: errors.length === 0, errors };
 }
 
 /** Thông tin nhận diện DB đang kết nối (không nhạy cảm). */
@@ -108,8 +173,8 @@ export async function countAccounts(prisma: PrismaClient): Promise<number> {
 
 /**
  * Thứ tự xoá an toàn theo khoá ngoại (con → cha).
- * Dùng chung cho uat-seed (nạp lại từ đầu) và uat-reset (làm trắng UAT).
- * KHÔNG xoá bảng uat_marker (bảng dấu môi trường, ngoài phạm vi Prisma schema).
+ * CHỈ dùng bởi uat:reset (thao tác phá hủy độc lập). uat:seed thường KHÔNG BAO GIỜ gọi hàm này.
+ * KHÔNG xoá bảng uat_marker tại đây (bảng dấu môi trường — reset xoá riêng bằng dropUatMarker).
  */
 export const DEMO_TABLE_CLEAR_ORDER: string[] = [
   // Nhóm con của task/plan
@@ -201,7 +266,7 @@ async function mainCli(): Promise<void> {
       console.log(`DB hiện tại: ${identity.database} | server: ${identity.serverAddr ?? "(không rõ)"}`);
       const marker = await readUatMarker(prisma);
       console.log(
-        `Dấu uat_marker: ${marker.tableExists ? marker.value ?? "(NULL)" : "(chưa có — DB trắng UAT, sẽ tạo khi seed)"}`
+        `Dấu uat_marker: ${marker.tableExists ? marker.value ?? "(NULL)" : "(chưa có — DB trắng; chạy: npm run uat:bootstrap)"}`
       );
       console.log(`Số tài khoản hiện có: ${await countAccounts(prisma)}`);
       if (marker.tableExists && marker.value !== UAT_MARKER_VALUE) {
