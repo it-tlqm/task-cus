@@ -15,6 +15,8 @@
 import { prisma } from "./db";
 import { SessionUser, pickPrimaryGrant } from "./auth";
 import { ParticipantError } from "./task-participant-error";
+import { getBusinessConfig } from "@/server/business-config";
+import type { ApprovalConfig } from "@/config/business-config";
 
 export type RouteStatus = "READY" | "WAITING_ASSIGNMENT" | "CYCLE" | "AMBIGUOUS";
 export type PrecheckStatus = "PENDING" | "PASSED" | "RETURNED" | "NOT_REQUIRED";
@@ -298,7 +300,12 @@ export async function resolveTaskRoute(
 ): Promise<ResolvedTaskRoute> {
   const tx = opts.tx ?? prisma;
   const now = opts.now ?? new Date();
-  const maxDepth = opts.maxDepth ?? DEFAULT_MAX_DEPTH;
+  const approvalConfig = await getBusinessConfig<ApprovalConfig>("approval", {
+    unitId: opts.viewer?.unitId || null,
+    role: opts.viewer?.role || null,
+  });
+  const maxDepth = opts.maxDepth ?? approvalConfig.maxDepth;
+  const precheckEnabled = isPrecheckEnabled() && approvalConfig.precheckEnabled;
 
   const task = await tx.task.findUnique({
     where: { id: taskId },
@@ -524,7 +531,7 @@ export async function resolveTaskRoute(
     const viewerEligible = !!viewer?.personId &&
       eligiblePrecheckers.some((p) => p.personId === viewer.personId);
     const canPrecheck =
-      isPrecheckEnabled() &&
+      precheckEnabled &&
       viewerEligible &&
       String(task.status) === "IN_PROGRESS" &&
       partStatus === "SUBMITTED" &&

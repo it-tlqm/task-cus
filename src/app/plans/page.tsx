@@ -8,6 +8,7 @@ import Link from "next/link";
 import { toast } from "@/components/ui/Toast";
 import WorkSourcePicker, { type PickedCatalogEntry, type PickedProduct } from "@/components/work/WorkSourcePicker";
 import { getDaysOfWeekFromStart, formatPeriodRangeFromDates, getCurrentPeriodLabels } from "@/lib/period-helper";
+import { useLabels } from "@/hooks/useBusinessConfig";
 
 interface ActivityGroup {
   id: string;
@@ -142,6 +143,7 @@ interface PlanItem {
 }
 
 export default function PlansPage() {
+  const t = useLabels();
   const [plans, setPlans] = useState<PlanItem[]>([]);
   const [templates, setTemplates] = useState<ActivityTemplate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1571,7 +1573,7 @@ export default function PlansPage() {
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-v5-bg hover:bg-v5-bg-high text-primary font-label-md text-label-md font-semibold transition-fast active-press"
                 >
                   <V5Icon name="note_add" className="text-[18px]" />
-                  <span>Tạo kế hoạch</span>
+                  <span>{t("plans.actions.create", "Tạo kế hoạch")}</span>
                 </button>
               )}
 
@@ -1752,9 +1754,9 @@ export default function PlansPage() {
             <div className="flex flex-wrap items-center gap-1 rounded-lg bg-v5-bg p-1">
               {(
                 [
-                  { key: "day", label: `Ngày (${countBy("DAY")})` },
-                  { key: "week", label: `Tuần (${countBy("WEEK")})` },
-                  { key: "month", label: `Tháng (${countBy("MONTH")})` },
+                  { key: "day", label: `${t("plans.views.day", "Ngày")} (${countBy("DAY")})` },
+                  { key: "week", label: `${t("plans.views.week", "Tuần")} (${countBy("WEEK")})` },
+                  { key: "month", label: `${t("plans.views.month", "Tháng")} (${countBy("MONTH")})` },
                 ] as const
               ).map((t) => (
                 <FilterChip
@@ -1771,7 +1773,7 @@ export default function PlansPage() {
                 className="inline-flex items-center gap-1"
               >
                 <V5Icon name="view_timeline" className="text-[16px]" />
-                Gantt
+                {t("plans.views.gantt", "Gantt")}
               </FilterChip>
             </div>
 

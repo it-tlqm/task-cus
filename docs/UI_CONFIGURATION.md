@@ -1,5 +1,7 @@
 # Cấu hình giao diện không cần code
 
+> Cấu hình nghiệp vụ (nhãn, thông báo, đánh giá, báo cáo, workflow, phê duyệt, chất lượng dữ liệu, biểu mẫu, hồ sơ Excel) nằm ở `/admin/config` — xem `docs/ROADMAP_CONFIG_COMPLETION_2026-10-29.md`.
+
 ## Đã có
 
 Trang **Quản trị → Giao diện & tên hiển thị** (`/admin/ui`) cho phép cấu hình:

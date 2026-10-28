@@ -6,6 +6,8 @@
  * - Bản chụp (snapshot) lưu vào briefing_report_versions: báo cáo đã chốt không đổi khi số liệu nguồn sửa
  */
 import { prisma } from "@/server/db";
+import { getBusinessConfig } from "@/server/business-config";
+import type { BriefingReportConfig } from "@/config/business-config";
 import { computeMetricSummary, type SummaryAnchors, type MetricSummaryRow } from "@/server/metrics";
 import { getIsoWeekBounds } from "@/lib/period-helper";
 import { fmtMetric } from "@/lib/metric-format";
@@ -117,10 +119,17 @@ export function reportPeriodLabel(periodType: ReportPeriodType, a: SummaryAnchor
   return `Năm ${a.year}`;
 }
 
+function renderReportTemplate(template: string, vars: Record<string, string | number>): string {
+  return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) =>
+    vars[key] === undefined ? "" : String(vars[key])
+  );
+}
+
 /** Tiêu đề mặc định theo kỳ (người dùng sửa được trên giao diện trước khi lưu/xuất) */
 export function defaultReportMeta(
   periodType: ReportPeriodType,
-  a: SummaryAnchors
+  a: SummaryAnchors,
+  config?: BriefingReportConfig | null
 ): { title: string; subtitle: string; startDate: string; endDate: string; periodLabel: string } {
   const b = periodBounds(periodType, a);
   const range = `(${b.start} – ${b.end})`;
@@ -130,8 +139,11 @@ export function defaultReportMeta(
   else if (periodType === "QUARTER") mission = `quý ${ROMAN[a.quarter]}/${a.year}`;
   else mission = `năm ${a.year}`;
   return {
-    title: "TỔNG HỢP SỐ LIỆU GIAO BAN",
-    subtitle: `Đánh giá kết quả thực hiện nhiệm vụ ${mission} ${range}`,
+    title: config?.title || "TỔNG HỢP SỐ LIỆU GIAO BAN",
+    subtitle: renderReportTemplate(
+      config?.subtitleTemplate || "Đánh giá kết quả thực hiện nhiệm vụ {{period}} ({{start}} - {{end}})",
+      { period: mission, start: b.start, end: b.end, range }
+    ),
     startDate: b.start,
     endDate: b.end,
     periodLabel: reportPeriodLabel(periodType, a),
@@ -139,15 +151,55 @@ export function defaultReportMeta(
 }
 
 /** Các cột số liệu hiển thị theo loại kỳ báo cáo */
-export function reportColumns(periodType: ReportPeriodType, a: SummaryAnchors): ReportTableColumn[] {
-  const week: ReportTableColumn = { key: "week", label: `Tuần ${a.weekNumber}` };
-  const month: ReportTableColumn = { key: "month", label: `Lũy kế Tháng ${a.month}` };
-  const quarter: ReportTableColumn = { key: "quarter", label: `Lũy kế Quý ${ROMAN[a.quarter]}` };
-  const year: ReportTableColumn = { key: "year", label: `Lũy kế Năm ${a.year}` };
+export function reportColumns(
+  periodType: ReportPeriodType,
+  a: SummaryAnchors,
+  config?: BriefingReportConfig | null
+): ReportTableColumn[] {
+  const vars = { week: a.weekNumber, month: a.month, quarter: ROMAN[a.quarter], year: a.year };
+  const configured = config?.columns;
+  const week: ReportTableColumn = {
+    key: "week",
+    label: renderReportTemplate(configured?.week || "Tuần {{week}}", vars),
+  };
+  const month: ReportTableColumn = {
+    key: "month",
+    label: renderReportTemplate(configured?.month || "Lũy kế Tháng {{month}}", vars),
+  };
+  const quarter: ReportTableColumn = {
+    key: "quarter",
+    label: renderReportTemplate(configured?.quarter || "Lũy kế Quý {{quarter}}", vars),
+  };
+  const year: ReportTableColumn = {
+    key: "year",
+    label: renderReportTemplate(configured?.year || "Lũy kế Năm {{year}}", vars),
+  };
   if (periodType === "WEEK") return [week, month, quarter, year];
-  if (periodType === "MONTH") return [{ ...month, label: `Tháng ${a.month}` }, quarter, year];
-  if (periodType === "QUARTER") return [{ ...quarter, label: `Quý ${ROMAN[a.quarter]}` }, year];
-  return [{ ...year, label: `Năm ${a.year}` }];
+  if (periodType === "MONTH") {
+    return [
+      {
+        ...month,
+        label: renderReportTemplate(configured?.month || "Lũy kế Tháng {{month}}", vars).replace(/^Lũy kế\s+/i, ""),
+      },
+      quarter,
+      year,
+    ];
+  }
+  if (periodType === "QUARTER") {
+    return [
+      {
+        ...quarter,
+        label: renderReportTemplate(configured?.quarter || "Lũy kế Quý {{quarter}}", vars).replace(/^Lũy kế\s+/i, ""),
+      },
+      year,
+    ];
+  }
+  return [
+    {
+      ...year,
+      label: renderReportTemplate(configured?.year || "Lũy kế Năm {{year}}", vars).replace(/^Lũy kế\s+/i, ""),
+    },
+  ];
 }
 
 function fmtPercent(v: number): string {
@@ -217,10 +269,8 @@ export async function composeBriefingReport(
   anchors: SummaryAnchors
 ): Promise<ReportSnapshot> {
   const periodKey = reportPeriodKey(periodType, anchors);
-  const def = defaultReportMeta(periodType, anchors);
-  const columns = reportColumns(periodType, anchors);
 
-  const [blockDefs, narratives, summary] = await Promise.all([
+  const [blockDefs, narratives, summary, reportConfig] = await Promise.all([
     prisma.reportBlock.findMany({
       where: { active: true },
       orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
@@ -228,7 +278,11 @@ export async function composeBriefingReport(
     }),
     prisma.briefingNarrative.findMany({ where: { periodType, periodKey } }),
     computeMetricSummary(anchors, "full"),
+    getBusinessConfig<BriefingReportConfig>("briefingReport"),
   ]);
+
+  const def = defaultReportMeta(periodType, anchors, reportConfig);
+  const columns = reportColumns(periodType, anchors, reportConfig);
 
   const groupById = new Map(summary.groups.map((g) => [g.id, g]));
   const narrativeBySection = new Map(narratives.map((n) => [n.sectionId, n.content]));

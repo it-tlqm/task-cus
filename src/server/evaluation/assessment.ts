@@ -16,6 +16,8 @@ import { prisma } from "../db";
 import { SessionUser } from "../auth";
 import { getAuthorizedUnitIds } from "../guard";
 import { recordAuditEvent } from "../audit";
+import type { EvaluationConfig } from "@/config/business-config";
+import { getEvaluationRuntimeConfig, gradeForScore } from "@/server/evaluation/evaluation-config";
 
 export type EvaluationPeriodType = "MONTH" | "QUARTER";
 
@@ -152,23 +154,42 @@ export interface AssessmentView {
   };
 }
 
-/** Gợi ý của hệ thống — CHỈ có khi có quy tắc đã được phê duyệt. */
-function buildSuggestions(input: {
-  commonCriteriaScore: number | null;
-  taskResultScore: number | null;
-}): AssessmentView["suggestions"] {
-  return {
-    commonCriteria: {
-      value: null,
-      reason:
-        "Chưa có quy tắc gợi ý điểm tiêu chí chung được Hải quan phê duyệt — hệ thống KHÔNG tự đặt điểm gợi ý.",
-    },
-    selfGrade: {
-      value: null,
-      reason:
-        "Chưa có bảng ngưỡng điểm → mức xếp loại được phê duyệt — hệ thống KHÔNG tự gợi ý mức xếp loại.",
-    },
+/** Gợi ý của hệ thống — chỉ bật khi quản trị đã bật tự gợi ý xếp loại. */
+function buildSuggestions(
+  input: {
+    commonCriteriaScore: number | null;
+    taskResultScore: number | null;
+  },
+  config: EvaluationConfig
+): AssessmentView["suggestions"] {
+  const commonCriteria = {
+    value: null as number | null,
+    reason:
+      "Chưa có quy tắc gợi ý điểm tiêu chí chung được Hải quan phê duyệt — hệ thống KHÔNG tự đặt điểm gợi ý.",
   };
+
+  let selfGrade = {
+    value: null as string | null,
+    reason:
+      "Chưa bật tự gợi ý xếp loại hoặc chưa đủ điểm — cán bộ tự chọn mức xếp loại.",
+  };
+
+  if (
+    config.autoApplyGrade &&
+    input.commonCriteriaScore !== null &&
+    input.taskResultScore !== null
+  ) {
+    const total = input.commonCriteriaScore + input.taskResultScore;
+    const grade = gradeForScore(total, config);
+    if (grade) {
+      selfGrade = {
+        value: grade.label,
+        reason: `Gợi ý theo tổng điểm ${total.toLocaleString("vi-VN")} và bảng ngưỡng đã cấu hình.`,
+      };
+    }
+  }
+
+  return { commonCriteria, selfGrade };
 }
 
 /** Lấy phiếu đánh giá (tạo nếu chưa có) cho 1 người trong 1 kỳ. */
@@ -240,16 +261,25 @@ export async function getAssessment(
     where: { id: subjectPersonId },
     select: { fullName: true },
   });
-  const view = toView(rec, person?.fullName ?? "", actorAccountId);
+  const evaluationConfig = await getEvaluationRuntimeConfig();
+  const view = toView(rec, person?.fullName ?? "", actorAccountId, evaluationConfig);
   view.gradeReference = await loadGradeReference();
   return view;
 }
 
-function toView(rec: any, subjectName: string, actorAccountId: string): AssessmentView {
-  const suggestions = buildSuggestions({
-    commonCriteriaScore: rec.commonCriteriaScore,
-    taskResultScore: rec.taskResultScore,
-  });
+function toView(
+  rec: any,
+  subjectName: string,
+  actorAccountId: string,
+  evaluationConfig: EvaluationConfig
+): AssessmentView {
+  const suggestions = buildSuggestions(
+    {
+      commonCriteriaScore: rec.commonCriteriaScore,
+      taskResultScore: rec.taskResultScore,
+    },
+    evaluationConfig
+  );
   return {
     id: rec.id,
     subjectPersonId: rec.subjectPersonId,
@@ -321,6 +351,11 @@ export async function saveAssessment(
     return { success: false, status: 400, error: "Thiếu cán bộ được đánh giá" };
   }
 
+  const evaluationConfig = await getEvaluationRuntimeConfig({
+    unitId: user.unitId || null,
+    role: user.role || null,
+  });
+
   const isSelf = user.personId === subjectPersonId;
   const isReviewer = await isReviewerFor(user, subjectPersonId);
   if (!isSelf && !isReviewer) {
@@ -370,28 +405,39 @@ export async function saveAssessment(
     if (input.commonCriteriaScore === null) data.commonCriteriaScore = null;
     else {
       const v = Number(input.commonCriteriaScore);
-      if (!Number.isFinite(v) || v < 0 || v > 30) {
+      if (!Number.isFinite(v) || v < 0 || v > evaluationConfig.commonCriteriaMax) {
         return {
           success: false,
           status: 400,
-          error: "Điểm tiêu chí chung phải trong khoảng 0…30 điểm (theo mẫu 01A)",
+          error: `Điểm tiêu chí chung phải trong khoảng 0…${evaluationConfig.commonCriteriaMax} điểm (theo cấu hình)`,
         };
       }
       data.commonCriteriaScore = v;
     }
   }
   if (input.taskResultScore !== undefined) {
-    data.taskResultScore =
-      input.taskResultScore === null ? null : Number(input.taskResultScore);
+    if (input.taskResultScore === null) {
+      data.taskResultScore = null;
+    } else {
+      const v = Number(input.taskResultScore);
+      if (!Number.isFinite(v) || v < 0 || v > evaluationConfig.taskResultMax) {
+        return {
+          success: false,
+          status: 400,
+          error: `Điểm kết quả nhiệm vụ phải trong khoảng 0…${evaluationConfig.taskResultMax} điểm (theo cấu hình)`,
+        };
+      }
+      data.taskResultScore = v;
+    }
   }
   if (input.selfGradeChoice !== undefined) {
     if (input.selfGradeChoice === null || input.selfGradeChoice === "") {
       data.selfGradeChoice = null;
-    } else if (!(SELF_GRADE_OPTIONS as readonly string[]).includes(input.selfGradeChoice)) {
+    } else if (!evaluationConfig.selfGrades.includes(input.selfGradeChoice)) {
       return {
         success: false,
         status: 400,
-        error: "Mức xếp loại không hợp lệ (theo mẫu 02A có 4 mức)",
+        error: "Mức xếp loại không hợp lệ theo cấu hình đánh giá",
       };
     } else {
       data.selfGradeChoice = input.selfGradeChoice;
@@ -413,11 +459,11 @@ export async function saveAssessment(
       data.finalGradeById = null;
       data.finalGradeNote = null;
     } else {
-      if (!(SELF_GRADE_OPTIONS as readonly string[]).includes(input.finalGrade)) {
+      if (!evaluationConfig.selfGrades.includes(input.finalGrade)) {
         return {
           success: false,
           status: 400,
-          error: "Mức xếp loại không hợp lệ (theo mẫu 02A có 4 mức)",
+          error: "Mức xếp loại không hợp lệ theo cấu hình đánh giá",
         };
       }
       data.finalGrade = input.finalGrade;
@@ -501,7 +547,7 @@ export async function saveAssessment(
     where: { id: subjectPersonId },
     select: { fullName: true },
   });
-  const view = toView(rec, person?.fullName ?? "", user.id);
+  const view = toView(rec, person?.fullName ?? "", user.id, evaluationConfig);
   view.gradeReference = await loadGradeReference();
   return {
     success: true,

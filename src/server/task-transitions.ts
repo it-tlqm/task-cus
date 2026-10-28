@@ -1,5 +1,13 @@
 import { SessionUser } from "./auth";
 import { AuthorizationError, checkPermission, getAuthorizedUnitIds } from "./guard";
+import { getBusinessConfig } from "@/server/business-config";
+import type { BusinessConfigContext, WorkflowConfig } from "@/config/business-config";
+
+export async function loadWorkflowPolicy(
+  context: BusinessConfigContext = {}
+): Promise<WorkflowConfig> {
+  return getBusinessConfig<WorkflowConfig>("workflow", context);
+}
 
 export const TASK_STATUSES = [
   "NOT_STARTED",
@@ -24,6 +32,10 @@ export interface StatusTransitionInput {
   isOwner?: boolean;
   /** Chỉ luồng "loại nhiệm vụ trùng" có lý do mới được chuyển CANCELED. */
   allowCancel?: boolean;
+  /** Vai trò đang thao tác — dùng để đối chiếu state machine cấu hình. */
+  role?: string;
+  /** State machine đã cấu hình; bỏ trống thì dùng guard mặc định. */
+  policy?: WorkflowConfig | null;
 }
 
 /**
@@ -64,8 +76,26 @@ export function assertTaskNotTerminal(input: { currentStatus: string }): void {
  * Mọi route (tasks/[id] PATCH, tasks PATCH, updates/progress POST) phải đi qua đây.
  */
 export function assertTaskStatusTransition(input: StatusTransitionInput): void {
-  const { currentStatus, targetStatus, deadlineChanged, isLeader, isOwner, allowCancel } = input;
+  const { currentStatus, targetStatus, deadlineChanged, isLeader, isOwner, allowCancel, role, policy } = input;
   const target = targetStatus || null;
+
+  // State machine cấu hình: chặn chuyển trạng thái ngoài danh sách đã phát hành.
+  if (policy && target) {
+    const normalizedCurrent = currentStatus === "DONE" ? "COMPLETED" : currentStatus;
+    const normalizedTarget = target === "DONE" ? "COMPLETED" : target;
+    const allowed = policy.transitions.some(
+      (transition) =>
+        transition.from === normalizedCurrent &&
+        transition.to === normalizedTarget &&
+        (transition.roles.length === 0 || !role || transition.roles.includes(role))
+    );
+    if (!allowed) {
+      throw new AuthorizationError(
+        `Chuyển trạng thái từ "${currentStatus}" sang "${target}" không nằm trong quy trình đã cấu hình.`,
+        409
+      );
+    }
+  }
 
   // F1: nguồn là trạng thái KẾT THÚC ⇒ không được chuyển sang trạng thái khác.
   // (Chưa có quy trình mở lại được phê duyệt.)

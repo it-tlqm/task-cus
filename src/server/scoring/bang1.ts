@@ -152,7 +152,19 @@ function worst(a: ScoreStatus, b: ScoreStatus): ScoreStatus {
  * Tính điểm Bảng 1 cho một danh sách dòng công việc.
  * Hàm thuần: không đọc DB, không phụ thuộc thời gian, cùng đầu vào → cùng đầu ra.
  */
-export function computeBang1(rows: ScoreRowInput[]): ScoreResult {
+export interface Bang1Options {
+  /** Mức phạt mỗi ngày trễ, tính theo % (mặc định 25). */
+  latePenaltyPercent?: number;
+  /** Mức phạt mỗi lần làm lại, tính theo % (mặc định 25). */
+  reworkPenaltyPercent?: number;
+  /** Trọng số điểm kết quả nhiệm vụ (mặc định 70). */
+  taskResultPercent?: number;
+}
+
+export function computeBang1(rows: ScoreRowInput[], options: Bang1Options = {}): ScoreResult {
+  const latePenalty = BigInt(Math.max(0, Math.round(options.latePenaltyPercent ?? 25)));
+  const reworkPenalty = BigInt(Math.max(0, Math.round(options.reworkPenaltyPercent ?? 25)));
+  const taskResultPercent = BigInt(Math.max(0, Math.round(options.taskResultPercent ?? 70)));
   const reasons: string[] = [];
   let overall: ScoreStatus = "KNOWN";
 
@@ -239,10 +251,10 @@ export function computeBang1(rows: ScoreRowInput[]): ScoreResult {
     if (rowStatus === "KNOWN" && E !== null && F !== null && H !== null) {
       g = mulFixed(E, F); // (7) = (5)*(6)
       i = mulFixed(E, H); // (9) = (5)*(8)
-      // (12) = (9) - (11)*25%*(9)   — K là số đếm nguyên
-      l = subFixed(i, mulPercent(mulCount(i, K), 25n));
-      // (14) = (9) - (13)*25%*(9)   — M là số đếm nguyên
-      n = subFixed(i, mulPercent(mulCount(i, M), 25n));
+      // (12) = (9) - (11)*tỷ lệ phạt*(9)   - K là số đếm nguyên
+      l = subFixed(i, mulPercent(mulCount(i, K), latePenalty));
+      // (14) = (9) - (13)*tỷ lệ phạt*(9)   - M là số đếm nguyên
+      n = subFixed(i, mulPercent(mulCount(i, M), reworkPenalty));
       sumG += g;
       sumH += H;
       sumI += i;
@@ -320,8 +332,8 @@ export function computeBang1(rows: ScoreRowInput[]): ScoreResult {
   const c = divFixed(sumN * 100n, sumG);
   // d = (a+b+c)/3
   const d = divFixed(addFixed(addFixed(a, b), c), toFixed(3)!);
-  // điểm tiêu chí kết quả thực hiện nhiệm vụ = d*70/100
-  const score70 = mulPercent(d, 70n);
+  // điểm tiêu chí kết quả thực hiện nhiệm vụ = d * trọng số / 100
+  const score70 = mulPercent(d, taskResultPercent);
 
   const ratios: ScoreRatios = {
     a: fromFixed(a),

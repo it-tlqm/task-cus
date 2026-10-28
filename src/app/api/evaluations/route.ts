@@ -7,9 +7,9 @@ import {
   getOrCreateAssessment,
   isReviewerFor,
   saveAssessment,
-  SELF_GRADE_OPTIONS,
   type EvaluationPeriodType,
 } from "@/server/evaluation/assessment";
+import { getEvaluationRuntimeConfig } from "@/server/evaluation/evaluation-config";
 
 export const runtime = "nodejs";
 
@@ -65,9 +65,23 @@ export async function GET(req: NextRequest) {
       reason: null,
     };
 
+    const evaluationConfig = await getEvaluationRuntimeConfig({
+      unitId: user.unitId || null,
+      role: user.role || null,
+    });
+
     return NextResponse.json({
       success: true,
-      data: { ...view, selfGradeOptions: SELF_GRADE_OPTIONS },
+      data: {
+        ...view,
+        selfGradeOptions: evaluationConfig.selfGrades,
+        evaluationConfig: {
+          commonCriteriaMax: evaluationConfig.commonCriteriaMax,
+          taskResultMax: evaluationConfig.taskResultMax,
+          grades: evaluationConfig.grades,
+          autoApplyGrade: evaluationConfig.autoApplyGrade,
+        },
+      },
     });
   } catch (error: any) {
     console.error("[Evaluations GET Error]", error);

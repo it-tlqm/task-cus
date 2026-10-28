@@ -9,6 +9,7 @@ import { Download, Filter, Lock, Table2 } from "lucide-react";
 import { toast } from "@/components/ui/Toast";
 import { getCurrentPeriodLabels } from "@/lib/period-helper";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useLabels } from "@/hooks/useBusinessConfig";
 import { Badge } from "@/components/v5/ui/badge";
 import { Button } from "@/components/v5/ui/button";
 import { FilterChip } from "@/components/v5/ui/filter-bar";
@@ -98,6 +99,7 @@ function mapDbTaskToDrilldown(t: any): DrilldownTask {
 }
 
 function ReportsContent() {
+  const t = useLabels();
   const searchParams = useSearchParams();
   const initialTab = (searchParams.get("tab") as "preview" | "builder" | "snapshots") || "preview";
 
@@ -453,17 +455,17 @@ function ReportsContent() {
             </Button>
             {canLock && (
               <Button variant="outline" size="sm" onClick={handleOpenLockModal}>
-                <Lock className="h-3.5 w-3.5" /> Chốt số liệu
+                <Lock className="h-3.5 w-3.5" /> {t("reports.actions.lock", "Chốt số liệu")}
               </Button>
             )}
             {canExport && (
               <Button variant="outline" size="sm" onClick={() => handleExportXlsx("legacy")} disabled={isExporting}>
-                <Download className="h-3.5 w-3.5" /> {isExporting ? "Đang xuất..." : "Mẫu A"}
+                <Download className="h-3.5 w-3.5" /> {isExporting ? "Đang xuất..." : t("reports.actions.exportA", "Mẫu A")}
               </Button>
             )}
             {canExport && (
               <Button size="sm" onClick={() => handleExportXlsx("detailed")} disabled={isExporting}>
-                <Table2 className="h-3.5 w-3.5" /> {isExporting ? "Đang xuất..." : "Mẫu B"}
+                <Table2 className="h-3.5 w-3.5" /> {isExporting ? "Đang xuất..." : t("reports.actions.exportB", "Mẫu B")}
               </Button>
             )}
           </div>
@@ -493,9 +495,9 @@ function ReportsContent() {
       {/* VIEW TABS BAR */}
       <div className="mb-3 flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-v5-line bg-v5-surface p-1">
         {[
-          { key: "preview" as const, label: "Báo cáo" },
-          { key: "builder" as const, label: "Mẫu báo cáo" },
-          { key: "snapshots" as const, label: `Kho đã chốt (${snapshotsList.length})` },
+          { key: "preview" as const, label: t("reports.tabs.preview", "Báo cáo") },
+          { key: "builder" as const, label: t("reports.tabs.builder", "Mẫu báo cáo") },
+          { key: "snapshots" as const, label: `${t("reports.tabs.snapshots", "Kho đã chốt")} (${snapshotsList.length})` },
         ].map((item) => (
           <FilterChip
             key={item.key}

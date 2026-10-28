@@ -1,9 +1,16 @@
 import { prisma } from "@/server/db";
 import { getAuthorizedUnitIds } from "@/server/guard";
 import { SessionUser } from "@/server/auth";
-import { getSystemConfigNumber } from "@/server/system-config";
 import { formatVnDate, formatVnDateTime, vnDateOnly } from "@/lib/datetime";
 import { todayInVietnam, vietnamDayRange } from "@/server/work-dates";
+import { getBusinessConfig } from "@/server/business-config";
+import type { NotificationsConfig } from "@/config/business-config";
+
+function renderTemplate(template: string, vars: Record<string, string | number>): string {
+  return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) =>
+    vars[key] === undefined ? "" : String(vars[key])
+  );
+}
 
 export interface CreateNotificationInput {
   recipientId: string;
@@ -90,8 +97,13 @@ export async function syncOperationalAlerts(user: SessionUser) {
 
     const now = new Date();
     const todayStr = todayInVietnam(now);
-    const dueSoonHours = await getSystemConfigNumber("taskDueSoonHours", 24);
-    const maxWarningItems = await getSystemConfigNumber("taskMaxWarningItems", 10);
+    const config = await getBusinessConfig<NotificationsConfig>("notifications", {
+      unitId: user.unitId || null,
+      role: user.role || null,
+    });
+    const events = config.events;
+    const dueSoonHours = config.dueSoonHours;
+    const maxWarningItems = config.maxWarningItems;
     const inDueSoonWindow = new Date(now.getTime() + dueSoonHours * 60 * 60 * 1000);
 
     // 1. CẢNH BÁO NHIỆM VỤ QUÁ HẠN (Của chính cán bộ phụ trách hoặc phối hợp)
@@ -115,18 +127,31 @@ export async function syncOperationalAlerts(user: SessionUser) {
 
     for (const t of overdueTasks) {
       const deadlineDateStr = vnDateOnly(t.currentDeadline);
+      const event = events.taskOverdue;
+      if (event?.enabled === false) continue;
       await createNotification({
         recipientId: personId,
         category: "deadline",
         type: "TASK_OVERDUE",
-        title: `Cảnh báo quá hạn thực hiện: [${t.code}]`,
-        content: `${t.title} • Hạn xử lý: ${formatVnDate(t.currentDeadline)} đã quá hạn. Cần khẩn trương giải quyết.`,
+        title: renderTemplate(event?.title || "Cảnh báo quá hạn thực hiện: [{{code}}]", {
+          code: t.code,
+          title: t.title,
+          deadline: formatVnDate(t.currentDeadline),
+        }),
+        content: renderTemplate(
+          event?.content || "{{title}} — Hạn xử lý: {{deadline}} đã quá hạn. Cần khẩn trương giải quyết.",
+          {
+            code: t.code,
+            title: t.title,
+            deadline: formatVnDate(t.currentDeadline),
+          }
+        ),
         tag: "QUÁ HẠN",
-        tagType: "danger",
+        tagType: event?.tagType || "danger",
         entityType: "TASK",
         entityId: t.id,
         actionUrl: `/tasks/${t.id}`,
-        actionLabel: "Cập nhật tiến độ ngay",
+        actionLabel: event?.actionLabel || "Cập nhật tiến độ ngay",
         taskCode: t.code,
         idempotencyKey: `ALERT_OVERDUE_${t.id}_${deadlineDateStr}_${personId}`,
       });
@@ -153,18 +178,28 @@ export async function syncOperationalAlerts(user: SessionUser) {
 
     for (const t of dueSoonTasks) {
       const deadlineDateStr = vnDateOnly(t.currentDeadline);
+      const event = events.taskDueSoon;
+      if (event?.enabled === false) continue;
       await createNotification({
         recipientId: personId,
         category: "deadline",
         type: "TASK_DUE_SOON",
-        title: `Nhắc nhở sắp đến hạn: [${t.code}]`,
-        content: `${t.title} • Hạn chót: ${formatVnDateTime(t.currentDeadline)}.`,
+        title: renderTemplate(event?.title || "Nhắc nhở sắp đến hạn: [{{code}}]", {
+          code: t.code,
+          title: t.title,
+          deadline: formatVnDateTime(t.currentDeadline),
+        }),
+        content: renderTemplate(event?.content || "{{title}} — Hạn chót: {{deadline}}.", {
+          code: t.code,
+          title: t.title,
+          deadline: formatVnDateTime(t.currentDeadline),
+        }),
         tag: "SẮP ĐẾN HẠN",
-        tagType: "warning",
+        tagType: event?.tagType || "warning",
         entityType: "TASK",
         entityId: t.id,
         actionUrl: `/tasks/${t.id}`,
-        actionLabel: "Xem nhiệm vụ",
+        actionLabel: event?.actionLabel || "Xem nhiệm vụ",
         taskCode: t.code,
         idempotencyKey: `ALERT_DUESOON_${t.id}_${deadlineDateStr}_${personId}`,
       });
@@ -187,18 +222,26 @@ export async function syncOperationalAlerts(user: SessionUser) {
       });
 
       for (const p of pendingPlans) {
+        const event = events.planPending;
+        if (event?.enabled === false) continue;
         await createNotification({
           recipientId: personId,
           category: "approval",
           type: "PLAN_SUBMITTED",
-          title: `Kế hoạch tuần đang trình duyệt: ${p.title}`,
-          content: `Đơn vị: ${p.unit.name} • Đang chờ lãnh đạo xem xét ký duyệt.`,
+          title: renderTemplate(event?.title || "Kế hoạch tuần đang trình duyệt: {{title}}", {
+            title: p.title,
+            unit: p.unit.name,
+          }),
+          content: renderTemplate(
+            event?.content || "Đơn vị: {{unit}} — Đang chờ lãnh đạo xem xét ký duyệt.",
+            { title: p.title, unit: p.unit.name }
+          ),
           tag: "TRÌNH DUYỆT",
-          tagType: "primary",
+          tagType: event?.tagType || "primary",
           entityType: "PLAN",
           entityId: p.id,
           actionUrl: "/approvals",
-          actionLabel: "Xem xét & Ký duyệt",
+          actionLabel: event?.actionLabel || "Xem xét & Ký duyệt",
           idempotencyKey: `ALERT_PLAN_SUB_${p.id}_${personId}`,
         });
       }
@@ -214,18 +257,28 @@ export async function syncOperationalAlerts(user: SessionUser) {
       });
 
       for (const t of reviewTasks) {
+        const event = events.taskWaitingReview;
+        if (event?.enabled === false) continue;
         await createNotification({
           recipientId: personId,
           category: "approval",
           type: "TASK_WAITING_REVIEW",
-          title: `Nhiệm vụ chờ nghiệm thu: [${t.code}] ${t.title}`,
-          content: `Cán bộ: ${t.owner.fullName} (${t.unit.name}) • Đã báo cáo hoàn thành, chờ nghiệm thu kết quả.`,
+          title: renderTemplate(event?.title || "Nhiệm vụ chờ nghiệm thu: [{{code}}] {{title}}", {
+            code: t.code,
+            title: t.title,
+            owner: t.owner.fullName,
+            unit: t.unit.name,
+          }),
+          content: renderTemplate(
+            event?.content || "Cán bộ: {{owner}} ({{unit}}) — Đã báo cáo hoàn thành, chờ nghiệm thu kết quả.",
+            { code: t.code, title: t.title, owner: t.owner.fullName, unit: t.unit.name }
+          ),
           tag: "CHỜ NGHIỆM THU",
-          tagType: "warning",
+          tagType: event?.tagType || "warning",
           entityType: "TASK",
           entityId: t.id,
           actionUrl: `/approvals`,
-          actionLabel: "Nghiệm thu kết quả",
+          actionLabel: event?.actionLabel || "Nghiệm thu kết quả",
           taskCode: t.code,
           idempotencyKey: `ALERT_TASK_REV_${t.id}_${personId}`,
         });
@@ -242,18 +295,31 @@ export async function syncOperationalAlerts(user: SessionUser) {
       });
 
       for (const dr of pendingDeadlineReqs) {
+        const event = events.deadlineRequest;
+        if (event?.enabled === false) continue;
+        const vars = {
+          code: dr.task.code,
+          title: dr.task.title,
+          owner: dr.requestedBy.fullName,
+          requestedDeadline: formatVnDate(dr.requestedDeadline),
+          reason: dr.reason,
+        };
         await createNotification({
           recipientId: personId,
           category: "approval",
           type: "DEADLINE_REQUEST_PENDING",
-          title: `Đề xuất gia hạn thời hạn: [${dr.task.code}]`,
-          content: `Cán bộ ${dr.requestedBy.fullName} đề xuất gia hạn đến ${formatVnDate(dr.requestedDeadline)}. Lý do: ${dr.reason}`,
+          title: renderTemplate(event?.title || "Đề xuất gia hạn thời hạn: [{{code}}]", vars),
+          content: renderTemplate(
+            event?.content ||
+              "Cán bộ {{owner}} đề xuất gia hạn đến {{requestedDeadline}}. Lý do: {{reason}}",
+            vars
+          ),
           tag: "XIN GIA HẠN",
-          tagType: "warning",
+          tagType: event?.tagType || "warning",
           entityType: "DEADLINE_REQUEST",
           entityId: dr.id,
           actionUrl: `/approvals`,
-          actionLabel: "Xét duyệt gia hạn",
+          actionLabel: event?.actionLabel || "Xét duyệt gia hạn",
           taskCode: dr.task.code,
           idempotencyKey: `ALERT_DEADLINE_REQ_${dr.id}_${personId}`,
         });
@@ -270,19 +336,22 @@ export async function syncOperationalAlerts(user: SessionUser) {
     });
 
     if (!todayRoutine) {
-      await createNotification({
-        recipientId: personId,
-        category: "deadline",
-        type: "ROUTINE_REMINDER",
-        title: "Nhắc ghi nhật ký ca trực",
-        content: "Bạn chưa ghi nhật ký ca trực hôm nay.",
-        tag: "HẠN CA TRỰC",
-        tagType: "warning",
-        entityType: "ROUTINE",
-        actionUrl: "/routine",
-        actionLabel: "Vào ghi nhật ký",
-        idempotencyKey: `ALERT_ROUTINE_${todayStr}_${personId}`,
-      });
+      const event = events.routineReminder;
+      if (event?.enabled !== false) {
+        await createNotification({
+          recipientId: personId,
+          category: "deadline",
+          type: "ROUTINE_REMINDER",
+          title: event?.title || "Nhắc ghi nhật ký ca trực",
+          content: event?.content || "Bạn chưa ghi nhật ký ca trực hôm nay.",
+          tag: "HẠN CA TRỰC",
+          tagType: event?.tagType || "warning",
+          entityType: "ROUTINE",
+          actionUrl: "/routine",
+          actionLabel: event?.actionLabel || "Vào ghi nhật ký",
+          idempotencyKey: `ALERT_ROUTINE_${todayStr}_${personId}`,
+        });
+      }
     }
   } catch (error) {
     console.error("syncOperationalAlerts error:", error);

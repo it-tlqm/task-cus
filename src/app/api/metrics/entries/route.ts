@@ -6,6 +6,8 @@ import { jsonError } from "@/server/guard";
 import { recordAuditEvent } from "@/server/audit";
 import { entryPeriodBounds, metricEntryPeriod, parseEntryPeriod } from "@/lib/metric-entry-period";
 import { metricInputMode } from "@/lib/metric-input-mode";
+import { getBusinessConfig } from "@/server/business-config";
+import type { DataQualityConfig } from "@/config/business-config";
 import {
   cumulativePeriodValue,
   normalizeEntryValue,
@@ -296,7 +298,13 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => null);
     const items: any[] | null = Array.isArray(body?.entries) ? body.entries : null;
     if (!items || items.length === 0) return jsonError("Không có số liệu để lưu", 400);
-    if (items.length > 300) return jsonError("Một lần lưu tối đa 300 ô số liệu", 400);
+    const dataQuality = await getBusinessConfig<DataQualityConfig>("dataQuality", {
+      unitId: user.unitId || null,
+      role: user.role || null,
+    });
+    if (items.length > dataQuality.maxEntriesPerSave) {
+      return jsonError(`Một lần lưu tối đa ${dataQuality.maxEntriesPerSave} ô số liệu`, 400);
+    }
 
     const entryPeriodRaw = body?.entryPeriod;
     const entryPeriod = entryPeriodRaw !== undefined && entryPeriodRaw !== null

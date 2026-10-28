@@ -67,9 +67,28 @@ export function parseImportNumber(raw: string): string | null {
  * Đọc các dòng Excel (đã chuyển thành object theo tiêu đề cột) và ánh xạ sang
  * chỉ tiêu/phân loại người dùng được nhập. Dòng không có giá trị được bỏ qua.
  */
+export interface MetricImportProfile {
+  columns: {
+    code: string[];
+    classification: string[];
+    value: string[];
+    note: string[];
+  };
+}
+
+export const DEFAULT_METRIC_IMPORT_PROFILE: MetricImportProfile = {
+  columns: {
+    code: ["Mã chỉ tiêu", "Ma chi tieu", "Mã", "Code"],
+    classification: ["Phân loại", "Phan loai", "Loại", "Loai"],
+    value: ["Giá trị", "Gia tri", "Value"],
+    note: ["Ghi chú", "Ghi chu", "Note"],
+  },
+};
+
 export function parseImportRows(
   raw: Array<Record<string, unknown>>,
-  metrics: ImportMetricOption[]
+  metrics: ImportMetricOption[],
+  profile: MetricImportProfile = DEFAULT_METRIC_IMPORT_PROFILE
 ): ImportParseResult {
   const editable = metrics.filter((m) => m.canEnter);
   const byCode = new Map<string, ImportMetricOption>();
@@ -82,12 +101,12 @@ export function parseImportRows(
 
   raw.forEach((row, index) => {
     const line = index + 2; // dòng 1 là tiêu đề
-    const code = pickColumn(row, "Mã chỉ tiêu", "Ma chi tieu", "Mã", "Code");
+    const code = pickColumn(row, ...(profile.columns.code || DEFAULT_METRIC_IMPORT_PROFILE.columns.code));
     if (!code) {
       skipped += 1;
       return;
     }
-    const rawValue = pickColumn(row, "Giá trị", "Gia tri", "Value");
+    const rawValue = pickColumn(row, ...(profile.columns.value || DEFAULT_METRIC_IMPORT_PROFILE.columns.value));
     if (!rawValue) {
       skipped += 1;
       return;
@@ -97,7 +116,10 @@ export function parseImportRows(
       errors.push(`Dòng ${line}: mã "${code}" không thuộc chỉ tiêu bạn được nhập trong kỳ này`);
       return;
     }
-    const label = pickColumn(row, "Phân loại", "Phan loai");
+    const label = pickColumn(
+      row,
+      ...(profile.columns.classification || DEFAULT_METRIC_IMPORT_PROFILE.columns.classification)
+    );
     let target: { classificationId: string; label: string } | undefined;
     if (label) {
       target = metric.values.find((v) => normalizeKey(v.label) === normalizeKey(label));
@@ -129,7 +151,7 @@ export function parseImportRows(
       metricId: metric.id,
       classificationId: target.classificationId,
       value,
-      note: pickColumn(row, "Ghi chú", "Ghi chu", "Note"),
+      note: pickColumn(row, ...(profile.columns.note || DEFAULT_METRIC_IMPORT_PROFILE.columns.note)),
       code: metric.code,
       metricName: metric.name,
       classLabel: target.label,

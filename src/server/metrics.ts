@@ -1322,6 +1322,11 @@ export async function detectSuspiciousEntryValues(items: SuspiciousEntryInput[])
     .filter(({ it }) => it.metric.valueKind === "FLOW" && Number(it.valueBase) > 0);
   if (flowItems.length === 0) return [];
 
+  const { getBusinessConfig } = await import("@/server/business-config");
+  const dataQuality = await getBusinessConfig<import("@/config/business-config").DataQualityConfig>(
+    "dataQuality"
+  );
+
   const metricIds = Array.from(new Set(flowItems.map(({ it }) => it.metric.id)));
   const minYear = Math.min(...flowItems.map(({ it }) => it.entryDate.getUTCFullYear()));
   const maxDate = new Date(Math.max(...flowItems.map(({ it }) => it.entryDate.getTime())));
@@ -1345,29 +1350,38 @@ export async function detectSuspiciousEntryValues(items: SuspiciousEntryInput[])
     );
     const priorYear = prior.filter((h) => h.entryDate.getTime() >= yearStart);
     const yearSum = priorYear.reduce((a, h) => a + Number(h.valueNumeric), 0);
-    const last30 = prior.filter((h) => h.entryDate.getTime() >= it.entryDate.getTime() - 30 * 86400000).map((h) => Number(h.valueNumeric));
-    if (last30.length < 3) continue;
+    const last30 = prior
+      .filter(
+        (h) =>
+          h.entryDate.getTime() >=
+          it.entryDate.getTime() - dataQuality.suspiciousLookbackDays * 86400000
+      )
+      .map((h) => Number(h.valueNumeric));
+    if (last30.length < dataQuality.minPriorEntries) continue;
     const sorted = [...last30].sort((a, b) => a - b);
     const median = sorted[Math.floor(sorted.length / 2)];
     if (!(median > 0)) continue;
 
     const multiple = value / median;
-    const looksCumulative = yearSum > 0 && value >= yearSum * 0.3 && multiple > 5;
+    const looksCumulative =
+      yearSum > 0 &&
+      value >= yearSum * dataQuality.cumulativeShare &&
+      multiple > dataQuality.cumulativeMultiplier;
     if (looksCumulative) {
       warnings.push({
         index,
         metricCode: it.metric.code,
         metricName: it.metric.name,
-        message: `Giá trị ${fmtNum(value)} lớn gấp ${Math.round(multiple)} lần trung vị 30 ngày (${fmtNum(
+        message: `Giá trị ${fmtNum(value)} lớn gấp ${Math.round(multiple)} lần trung vị ${dataQuality.suspiciousLookbackDays} ngày (${fmtNum(
           median
         )}) và tương đương ${Math.round((value / yearSum) * 100)}% tổng lũy kế đã nhập từ đầu năm — có dấu hiệu bạn đang nhập SỐ LŨY KẾ thay vì số phát sinh trong ngày. Đề nghị kiểm tra lại.`,
       });
-    } else if (multiple > 20) {
+    } else if (multiple > dataQuality.outlierMultiplier) {
       warnings.push({
         index,
         metricCode: it.metric.code,
         metricName: it.metric.name,
-        message: `Giá trị ${fmtNum(value)} lớn bất thường so với 30 ngày gần đây (trung vị ${fmtNum(
+        message: `Giá trị ${fmtNum(value)} lớn bất thường so với ${dataQuality.suspiciousLookbackDays} ngày gần đây (trung vị ${fmtNum(
           median
         )}, gấp ${Math.round(multiple)} lần). Đề nghị kiểm tra lại trước khi chốt số liệu.`,
       });

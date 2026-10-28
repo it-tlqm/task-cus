@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { getIsoWeekFromDate, getVnDateParts } from "@/lib/period-helper";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useLabels } from "@/hooks/useBusinessConfig";
 import { Badge } from "@/components/v5/ui/badge";
 import { Button } from "@/components/v5/ui/button";
 import { Card } from "@/components/v5/ui/card";
@@ -59,6 +60,7 @@ interface Summary {
 }
 
 export default function V5GiaoBanPage() {
+  const t = useLabels();
   const { user } = usePermissions();
   const now = useMemo(() => new Date(), []);
   const vn = getVnDateParts(now);
@@ -186,7 +188,7 @@ export default function V5GiaoBanPage() {
           </Button>
           <Button size="sm" asChild>
             <Link href="/v5/giao-ban/nhap">
-              <Plus className="h-3.5 w-3.5" /> Nhập số liệu
+              <Plus className="h-3.5 w-3.5" /> {t("giao_ban.actions.entry", "Nhập số liệu")}
             </Link>
           </Button>
         </div>
@@ -195,10 +197,10 @@ export default function V5GiaoBanPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-v5-line">
         <nav className="flex gap-5">
           {[
-            { key: "tonghop" as const, label: "Tổng hợp" },
-            { key: "chitiet" as const, label: "Theo chỉ tiêu" },
-            { key: "sohieu" as const, label: "So sánh" },
-            { key: "nhanxet" as const, label: "Nhận xét" },
+            { key: "tonghop" as const, label: t("giao_ban.tabs.summary", "Tổng hợp") },
+            { key: "chitiet" as const, label: t("giao_ban.tabs.detail", "Theo chỉ tiêu") },
+            { key: "sohieu" as const, label: t("giao_ban.tabs.compare", "So sánh") },
+            { key: "nhanxet" as const, label: t("giao_ban.tabs.comment", "Nhận xét") },
           ].map((item) => (
             <button
               key={item.key}
@@ -225,7 +227,7 @@ export default function V5GiaoBanPage() {
                   period === item.key ? "bg-v5-accent text-white" : "text-v5-muted hover:text-v5-ink"
                 }`}
               >
-                {item.label}
+                {t(`giao_ban.period.${item.key}`, item.label)}
               </button>
             ))}
           </div>

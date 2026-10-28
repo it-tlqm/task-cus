@@ -91,6 +91,8 @@ export const DEFAULT_PAGE_TITLES: Record<string, string> = {
   "/admin/system": "Cấu hình hệ thống",
   "/admin/feedback": "Phản hồi",
   "/admin/ui": "Cấu hình giao diện",
+  "/admin/config": "Cấu hình nghiệp vụ",
+  "/admin/report-templates": "Kho mẫu báo cáo",
   "/huong-dan": "Hướng dẫn",
 };
 

@@ -120,10 +120,27 @@ export async function POST(
       return jsonError("Vui lòng chọn tệp tin cần tải lên", 400);
     }
 
-    // Giới hạn dung lượng: 25 MB
-    const MAX_FILE_SIZE = 25 * 1024 * 1024;
+    const { getBusinessConfig } = await import("@/server/business-config");
+    const formsConfig = await getBusinessConfig<import("@/config/business-config").FormsRoutineConfig>(
+      "formsRoutine",
+      { unitId: user.unitId || null, role: user.role || null }
+    );
+    const MAX_FILE_SIZE = formsConfig.maxFileSizeMb * 1024 * 1024;
     if (file.size > MAX_FILE_SIZE) {
-      return jsonError("Dung lượng tệp vượt quá giới hạn cho phép (Tối đa 25 MB)", 400);
+      return jsonError(
+        `Dung lượng tệp vượt quá giới hạn cho phép (Tối đa ${formsConfig.maxFileSizeMb} MB)`,
+        400
+      );
+    }
+    const extension = file.name.toLowerCase().match(/\.[^.]+$/)?.[0] || "";
+    if (
+      formsConfig.allowedFileTypes.length > 0 &&
+      !formsConfig.allowedFileTypes.map((item) => item.toLowerCase()).includes(extension)
+    ) {
+      return jsonError(
+        `Định dạng tệp không được phép. Chỉ nhận: ${formsConfig.allowedFileTypes.join(", ")}`,
+        400
+      );
     }
 
     const arrayBuffer = await file.arrayBuffer();

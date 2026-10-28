@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
+import { useLabels } from "@/hooks/useBusinessConfig";
 import {
   Settings,
   Shield,
@@ -80,6 +81,7 @@ interface SystemOverviewData {
 }
 
 export default function SystemAdminPage() {
+  const t = useLabels();
   const [data, setData] = useState<SystemOverviewData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -353,7 +355,7 @@ export default function SystemAdminPage() {
           }`}
         >
           <Sliders className="w-3.5 h-3.5" />
-          Tham số cấu hình vận hành ({data?.configs?.length || 0})
+          {t("admin.tabs.configs", "Tham số cấu hình vận hành")} ({data?.configs?.length || 0})
         </button>
 
         <button
@@ -365,7 +367,7 @@ export default function SystemAdminPage() {
           }`}
         >
           <Building2 className="w-3.5 h-3.5" />
-          Tổng quan Cơ cấu tổ chức
+          {t("admin.tabs.org", "Tổng quan Cơ cấu tổ chức")}
         </button>
 
         <button
@@ -377,7 +379,7 @@ export default function SystemAdminPage() {
           }`}
         >
           <Shield className="w-3.5 h-3.5" />
-          Ma trận phân quyền
+          {t("admin.tabs.rbac", "Ma trận phân quyền")}
         </button>
 
         <button
@@ -389,7 +391,7 @@ export default function SystemAdminPage() {
           }`}
         >
           <History className="w-3.5 h-3.5" />
-          Nhật ký Kiểm toán gần đây
+          {t("admin.tabs.audit", "Nhật ký Kiểm toán gần đây")}
         </button>
 
         <button
@@ -401,7 +403,7 @@ export default function SystemAdminPage() {
           }`}
         >
           <Database className="w-3.5 h-3.5" />
-          Sao lưu & Phục hồi
+          {t("admin.tabs.backup", "Sao lưu & Phục hồi")}
         </button>
       </div>
 

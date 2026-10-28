@@ -8,6 +8,7 @@ import {
   assertTaskStatusTransition,
   isTaskLeader,
   isTerminalTaskStatus,
+  loadWorkflowPolicy,
 } from "@/server/task-transitions";
 import { isValidProgressStep } from "@/server/idempotency";
 import { recordAuditEvent } from "@/server/audit";
@@ -549,6 +550,8 @@ export async function PATCH(
         deadlineChanged,
         isLeader,
         isOwner,
+        role: user.role,
+        policy: await loadWorkflowPolicy({ unitId: user.unitId || null, role: user.role || null }),
       });
     } catch (err: any) {
       return jsonError(err.message, err.statusCode || 403);

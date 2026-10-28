@@ -40,6 +40,8 @@ import {
 } from "lucide-react";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useUiConfig } from "@/hooks/useUiConfig";
+import { useBusinessConfig } from "@/hooks/useBusinessConfig";
+import type { FormsRoutineConfig } from "@/config/business-config";
 import { MiniappHeader } from "@/components/v5/MiniappHeader";
 import { MiniappIcon } from "@/components/v5/miniapp-icon";
 import { MINIAPP_ACCENTS } from "@/config/miniapps";
@@ -126,12 +128,14 @@ function SidebarNav({
   role,
   app,
   activeClassName,
+  routineHiddenRoles,
 }: {
   pathname: string;
   onNavigate?: () => void;
   role?: string;
   app?: ResolvedMiniapp | null;
   activeClassName?: string;
+  routineHiddenRoles?: string[];
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
@@ -145,8 +149,9 @@ function SidebarNav({
     );
   }
 
+  const hideRoutine = (routineHiddenRoles || ["UNIT_LEADER"]).includes(role || "");
   const appNav = (app?.nav || []).filter(
-    (item) => !(item.href === "/routine" && role === "UNIT_LEADER")
+    (item) => !(item.href === "/routine" && hideRoutine)
   );
 
   if (appNav.length > 0) {
@@ -185,7 +190,7 @@ function SidebarNav({
     <nav className="min-h-0 flex-1 overflow-y-auto px-2.5 py-3">
       {NAV_SECTIONS.map((section) => {
         const items = section.items.filter(
-          (item) => !(item.href === "/routine" && role === "UNIT_LEADER")
+          (item) => !(item.href === "/routine" && hideRoutine)
         );
         if (items.length === 0) return null;
 
@@ -315,6 +320,7 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { user } = usePermissions();
   const { config } = useUiConfig();
+  const { config: formsConfig } = useBusinessConfig<FormsRoutineConfig>("formsRoutine");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -368,6 +374,7 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
           pathname={pathname}
           role={user?.role}
           app={currentApp}
+          routineHiddenRoles={formsConfig.routineHiddenRoles}
           activeClassName={
             currentApp
               ? `${MINIAPP_ACCENTS[currentApp.accent].soft} ${MINIAPP_ACCENTS[currentApp.accent].text}`
@@ -407,6 +414,7 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
               onNavigate={() => setMobileOpen(false)}
               role={user?.role}
               app={currentApp}
+              routineHiddenRoles={formsConfig.routineHiddenRoles}
               activeClassName={
                 currentApp
                   ? `${MINIAPP_ACCENTS[currentApp.accent].soft} ${MINIAPP_ACCENTS[currentApp.accent].text}`

@@ -7,6 +7,7 @@ import {
   assertTaskStatusTransition,
   isTaskLeader,
   isTerminalTaskStatus,
+  loadWorkflowPolicy,
 } from "@/server/task-transitions";
 import { advisoryLock, isValidProgressStep } from "@/server/idempotency";
 import { recordAuditEvent } from "@/server/audit";
@@ -303,6 +304,8 @@ export async function POST(
           deadlineChanged: false,
           isLeader: await isTaskLeader(user, fresh.unitId),
           isOwner,
+          role: user.role,
+          policy: await loadWorkflowPolicy({ unitId: user.unitId || null, role: user.role || null }),
         });
       } catch (err: any) {
         return {

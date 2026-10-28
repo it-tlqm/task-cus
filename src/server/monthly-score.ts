@@ -25,7 +25,13 @@ export interface ScorePreview {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-export function computeScorePreview(rows: ScoreInputRow[]): ScorePreview {
+export function computeScorePreview(
+  rows: ScoreInputRow[],
+  options?: { latePenaltyPerDay?: number; reworkPenaltyPerItem?: number; taskResultMax?: number }
+): ScorePreview {
+  const latePenalty = options?.latePenaltyPerDay ?? 0.25;
+  const reworkPenalty = options?.reworkPenaltyPerItem ?? 0.25;
+  const taskResultMax = options?.taskResultMax ?? 70;
   let G = 0, I = 0, L = 0, N = 0;
   for (const row of rows) {
     const E = row.factor ?? 0;
@@ -33,8 +39,8 @@ export function computeScorePreview(rows: ScoreInputRow[]): ScorePreview {
     const H = row.completedQty ?? 0;
     const g = E * F;
     const i = E * H;
-    const l = i - (row.lateDays || 0) * 0.25 * i;
-    const n = i - (row.reworkCount || 0) * 0.25 * i;
+    const l = i - (row.lateDays || 0) * latePenalty * i;
+    const n = i - (row.reworkCount || 0) * reworkPenalty * i;
     G += g; I += i; L += l; N += n;
   }
   if (G <= 0) {
@@ -51,6 +57,6 @@ export function computeScorePreview(rows: ScoreInputRow[]): ScorePreview {
   return {
     totalAssignedConverted: r2(G), totalCompletedConverted: r2(I),
     qtyRatio: r2(a), progressRatio: r2(b), qualityRatio: r2(c),
-    averageD: r2(d), score70: r2((d * 70) / 100), official: false,
+    averageD: r2(d), score70: r2((d * taskResultMax) / 100), official: false,
   };
 }

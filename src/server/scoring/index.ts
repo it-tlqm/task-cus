@@ -14,6 +14,8 @@
 
 import { prisma } from "../db";
 import { vnCalendarDayDiff } from "./date-util";
+import { getBusinessConfig } from "@/server/business-config";
+import type { EvaluationConfig } from "@/config/business-config";
 import {
   computeBang1,
   BANG1_FORMULA_VERSION,
@@ -191,7 +193,12 @@ export async function computeScoreForPeriod(params: {
     });
   }
 
-  const computed = computeBang1(rows);
+  const evaluationConfig = await getBusinessConfig<EvaluationConfig>("evaluation");
+  const computed = computeBang1(rows, {
+    latePenaltyPercent: evaluationConfig.latePenaltyPerDay * 100,
+    reworkPenaltyPercent: evaluationConfig.reworkPenaltyPerItem * 100,
+    taskResultPercent: evaluationConfig.taskResultMax,
+  });
   const allReasons = [...computed.reasons, ...skipped, ...notes];
 
   return {

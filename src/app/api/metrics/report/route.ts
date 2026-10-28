@@ -16,6 +16,8 @@ import {
 import { renderReportDocx } from "@/server/briefing-report-docx";
 import { isMetricsAdmin, type SummaryAnchors } from "@/server/metrics";
 import { getIsoWeekFromDate, getVnDateParts } from "@/lib/period-helper";
+import { getBusinessConfig } from "@/server/business-config";
+import type { BriefingReportConfig } from "@/config/business-config";
 
 // ============================================================
 // Báo cáo giao ban (Giai đoạn 3):
@@ -95,7 +97,8 @@ export async function GET(req: NextRequest) {
     }
 
     const versions = await listReportVersions(periodType, snapshot.meta.periodKey);
-    const def = defaultReportMeta(periodType, anchors);
+    const reportConfig = await getBusinessConfig<BriefingReportConfig>("briefingReport");
+    const def = defaultReportMeta(periodType, anchors, reportConfig);
     return NextResponse.json({
       success: true,
       meta: snapshot.meta,

@@ -13,6 +13,8 @@ import {
   type ImportMetricOption,
   type ImportRow,
 } from "@/lib/metric-excel-import";
+import { useBusinessConfig } from "@/hooks/useBusinessConfig";
+import type { DataQualityConfig, ImportProfilesConfig } from "@/config/business-config";
 
 export type ImportMetric = ImportMetricOption & { unitLabel: string };
 
@@ -35,6 +37,8 @@ export function MetricExcelImport({
   const [errors, setErrors] = useState<string[]>([]);
   const [skipped, setSkipped] = useState(0);
   const [importing, setImporting] = useState(false);
+  const { config: importConfig } = useBusinessConfig<ImportProfilesConfig>("importProfiles");
+  const { config: dataQuality } = useBusinessConfig<DataQualityConfig>("dataQuality");
 
   useEffect(() => {
     if (!open) {
@@ -78,7 +82,15 @@ export function MetricExcelImport({
       const sheet = book.Sheets[book.SheetNames[0]];
       if (!sheet) throw new Error("File Excel không có sheet dữ liệu");
       const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
-      const parsed = parseImportRows(raw, metrics);
+      const parsed = parseImportRows(raw, metrics, {
+        columns: importConfig.metricEntries.columns,
+      });
+      if (parsed.rows.length > dataQuality.maxImportRows) {
+        setRows([]);
+        setErrors([`File có ${parsed.rows.length} dòng, vượt giới hạn ${dataQuality.maxImportRows} dòng/lần nhập.`]);
+        setSkipped(parsed.skipped);
+        return;
+      }
       setRows(parsed.rows);
       setErrors(parsed.errors);
       setSkipped(parsed.skipped);

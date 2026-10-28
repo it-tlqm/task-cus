@@ -6,6 +6,7 @@ import {
   assertTaskStatusTransition,
   isTaskLeader,
   isTerminalTaskStatus,
+  loadWorkflowPolicy,
 } from "@/server/task-transitions";
 import { advisoryLock, normalizeTitle } from "@/server/idempotency";
 import { nextTaskCode } from "@/server/task-code";
@@ -775,6 +776,8 @@ export async function PATCH(req: NextRequest) {
           deadlineChanged: false,
           isLeader,
           isOwner,
+          role: user.role,
+          policy: await loadWorkflowPolicy({ unitId: user.unitId || null, role: user.role || null }),
         });
       } catch (err: any) {
         return jsonError(err.message, err.statusCode || 403);
@@ -859,6 +862,8 @@ export async function PATCH(req: NextRequest) {
           deadlineChanged: false,
           isLeader,
           isOwner: isOwner,
+          role: user.role,
+          policy: await loadWorkflowPolicy({ unitId: user.unitId || null, role: user.role || null }),
         });
       } catch (err: any) {
         return jsonError(err.message, err.statusCode || 403);

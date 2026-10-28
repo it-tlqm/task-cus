@@ -28,6 +28,7 @@ import { StatCard } from "@/components/v5/ui/stat-card";
 import { getCurrentPeriodLabels } from "@/lib/period-helper";
 import { formatVnDateTime, vnLocalToUtcIso, utcIsoToVnInputValue } from "@/lib/datetime";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useLabels } from "@/hooks/useBusinessConfig";
 import { CollaboratorPicker } from "@/components/tasks/CollaboratorPicker";
 import WorkSourcePicker from "@/components/work/WorkSourcePicker";
 import TxSourceBadge from "@/components/work/TxSourceBadge";
@@ -134,6 +135,7 @@ interface TaskItem {
 }
 
 function MyWorkPageContent() {
+  const t = useLabels();
   const searchParams = useSearchParams();
   const tabQuery = searchParams.get("tab");
   const [tasks, setTasks] = useState<TaskItem[]>([]);
@@ -900,8 +902,8 @@ function MyWorkPageContent() {
         {/* HEADER KHU VỰC LÀM VIỆC & THAO TÁC NHANH */}
         <section className="flex flex-col gap-3">
           <PageHeader
-            eyebrow="Công việc cá nhân"
-            title="Công việc của tôi"
+            eyebrow={t("my_work.eyebrow", "Công việc cá nhân")}
+            title={t("my_work.title", "Công việc của tôi")}
             badges={
               <>
                 <Badge variant="outline">{currentUser.positionTitle}</Badge>
@@ -917,15 +919,15 @@ function MyWorkPageContent() {
             actions={
               <>
                 <Button size="sm" onClick={() => setIsNewTaskModalOpen(true)}>
-                  <Plus className="h-3.5 w-3.5" /> Thêm việc
+                  <Plus className="h-3.5 w-3.5" /> {t("my_work.actions.add", "Thêm việc")}
                 </Button>
                 <Button variant="outline" size="sm" asChild>
                   <Link href="/routine">
-                    <BookOpenCheck className="h-3.5 w-3.5" /> Nhật ký
+                    <BookOpenCheck className="h-3.5 w-3.5" /> {t("my_work.actions.journal", "Nhật ký")}
                   </Link>
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => fetchTasks()}>
-                  <RefreshCw className="h-3.5 w-3.5" /> Làm mới
+                  <RefreshCw className="h-3.5 w-3.5" /> {t("common.refresh", "Làm mới")}
                 </Button>
               </>
             }
@@ -1130,13 +1132,13 @@ function MyWorkPageContent() {
           <DataTable className="min-w-[1220px] text-left">
             <thead>
                 <tr className="bg-v5-bg text-primary font-table-header text-table-header border-b border-v5-line">
-                  <th className="whitespace-nowrap py-3 px-space-md w-[280px]">MÃ &amp; TÊN ĐẦU VIỆC</th>
-                  <th className="whitespace-nowrap py-3 px-space-sm w-[180px]">NGUỒN &amp; DANH MỤC</th>
-                  <th className="whitespace-nowrap py-3 px-space-sm w-[150px]">HẠN CHÓT</th>
-                  <th className="whitespace-nowrap py-3 px-space-sm w-[100px]">ƯU TIÊN</th>
-                  <th className="whitespace-nowrap py-3 px-space-sm w-[160px]">PHỐI HỢP</th>
-                  <th className="whitespace-nowrap py-3 px-space-sm w-[150px]">TIẾN ĐỘ</th>
-                  <th className="whitespace-nowrap py-3 px-space-md text-right w-[230px]">THAO TÁC TRỰC TIẾP</th>
+                  <th className="whitespace-nowrap py-3 px-space-md w-[280px]">{t("my_work.table.code", "MÃ & TÊN ĐẦU VIỆC")}</th>
+                  <th className="whitespace-nowrap py-3 px-space-sm w-[180px]">{t("my_work.table.source", "NGUỒN & DANH MỤC")}</th>
+                  <th className="whitespace-nowrap py-3 px-space-sm w-[150px]">{t("my_work.table.deadline", "HẠN CHÓT")}</th>
+                  <th className="whitespace-nowrap py-3 px-space-sm w-[100px]">{t("my_work.table.priority", "ƯU TIÊN")}</th>
+                  <th className="whitespace-nowrap py-3 px-space-sm w-[160px]">{t("my_work.table.collaborators", "PHỐI HỢP")}</th>
+                  <th className="whitespace-nowrap py-3 px-space-sm w-[150px]">{t("my_work.table.progress", "TIẾN ĐỘ")}</th>
+                  <th className="whitespace-nowrap py-3 px-space-md text-right w-[230px]">{t("my_work.table.actions", "THAO TÁC TRỰC TIẾP")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-container font-table-data text-table-data text-v5-ink">

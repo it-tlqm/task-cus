@@ -15,6 +15,8 @@
  */
 
 import ExcelJS from "exceljs";
+import { getBusinessConfig } from "@/server/business-config";
+import type { EvaluationConfig } from "@/config/business-config";
 import { computeBang1, type ScoreResult } from "./scoring/bang1";
 import { computeForm01A } from "./scoring/bang1";
 import type { ApprovalQualityExportRow } from "./approval-quality";
@@ -237,7 +239,7 @@ function buildBang1Sheet(wb: ExcelJS.Workbook, p: ExportParams): void {
 }
 
 /** Sheet biểu mẫu đánh giá (01A/01B/02A/02B). */
-function buildFormSheet(wb: ExcelJS.Workbook, p: ExportParams): void {
+function buildFormSheet(wb: ExcelJS.Workbook, p: ExportParams, commonCriteriaMax = 30): void {
   const ws = wb.addWorksheet(sheetNameFor(p.template), {
     pageSetup: { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
     views: [{ showGridLines: false }],
@@ -410,6 +412,7 @@ function buildFormSheet(wb: ExcelJS.Workbook, p: ExportParams): void {
       score70: d38,
     },
     commonCriteriaScore: p.person.commonCriteriaScore,
+    commonCriteriaMax,
   });
   const rowTotal = rr;
   ws.getCell(rowTotal, 2).value = "3. Tổng điểm theo dõi, đánh giá (3=1+2):";
@@ -607,7 +610,8 @@ export async function buildEvaluationWorkbook(p: ExportParams): Promise<Buffer> 
   if (!isLeaderTemplate(p.template)) {
     buildBang1Sheet(wb, p);
   }
-  buildFormSheet(wb, p);
+  const evaluationConfig = await getBusinessConfig<EvaluationConfig>("evaluation");
+  buildFormSheet(wb, p, evaluationConfig.commonCriteriaMax);
   if (p.qualityRows !== undefined) {
     buildQualitySheet(wb, p.qualityRows);
   }
