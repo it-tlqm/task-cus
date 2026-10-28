@@ -7,15 +7,9 @@ import { Button } from "@/components/v5/ui/button";
 import { FilterChip } from "@/components/v5/ui/filter-bar";
 import { MiniappIcon } from "@/components/v5/miniapp-icon";
 import { canDo, usePermissions, type ClientSessionUser } from "@/hooks/usePermissions";
-import {
-  MINIAPPS,
-  MINIAPP_ACCENTS,
-  MINIAPP_CATEGORIES,
-  miniappCategoryLabel,
-  miniappNavigation,
-  type Miniapp,
-  type MiniappCategoryId,
-} from "@/config/miniapps";
+import { useUiConfig } from "@/hooks/useUiConfig";
+import { MINIAPP_ACCENTS, type MiniappCategory, type MiniappCategoryId } from "@/config/miniapps";
+import { categoryLabel, type ResolvedMiniapp } from "@/config/ui-default";
 
 const PIN_KEY = "talung.miniapps.pinned.v1";
 const RECENT_KEY = "talung.miniapps.recent.v2";
@@ -84,7 +78,7 @@ function relativeTime(at: number): string {
   return `${Math.floor(diff / 86_400_000)} ngày trước`;
 }
 
-function canSeeApp(app: Miniapp, user: ClientSessionUser | null): boolean {
+function canSeeApp(app: ResolvedMiniapp, user: ClientSessionUser | null): boolean {
   if (app.roles && (!user || !app.roles.includes(user.role))) return false;
   if (app.permissions && !app.permissions.some((permission) => canDo(user, permission))) return false;
   return true;
@@ -92,19 +86,21 @@ function canSeeApp(app: Miniapp, user: ClientSessionUser | null): boolean {
 
 function AppCard({
   app,
+  categories,
   pinned,
   recentAt,
   onTogglePin,
   onOpen,
 }: {
-  app: Miniapp;
+  app: ResolvedMiniapp;
+  categories: MiniappCategory[];
   pinned: boolean;
   recentAt?: number;
   onTogglePin: (id: string) => void;
   onOpen: (id: string) => void;
 }) {
   const accent = MINIAPP_ACCENTS[app.accent];
-  const shortcuts = miniappNavigation(app.id)
+  const shortcuts = app.nav
     .filter((item) => item.href.split("?")[0] !== app.href)
     .slice(0, 2);
 
@@ -132,7 +128,7 @@ function AppCard({
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
           <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px] font-semibold ${accent.soft} ${accent.text}`}>
             <span className={`h-1.5 w-1.5 rounded-full ${accent.dot}`} />
-            {miniappCategoryLabel(app.category)}
+            {categoryLabel(categories, app.category)}
           </span>
           {pinned && (
             <span className="inline-flex items-center gap-1 rounded-full bg-v5-gold-soft px-2 py-0.5 text-[9.5px] font-semibold text-v5-gold-ink">
@@ -180,7 +176,7 @@ function AppCard({
   );
 }
 
-function QuickAppLink({ app, at, onOpen }: { app: Miniapp; at: number; onOpen: (id: string) => void }) {
+function QuickAppLink({ app, at, onOpen }: { app: ResolvedMiniapp; at: number; onOpen: (id: string) => void }) {
   const accent = MINIAPP_ACCENTS[app.accent];
   return (
     <Link
@@ -204,6 +200,7 @@ function QuickAppLink({ app, at, onOpen }: { app: Miniapp; at: number; onOpen: (
 
 export default function StorePage() {
   const { user, loading } = usePermissions();
+  const { config } = useUiConfig();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<"all" | MiniappCategoryId>("all");
   const [pinnedIds, setPinnedIds] = useState<string[]>([]);
@@ -217,13 +214,13 @@ export default function StorePage() {
   }, []);
 
   const visibleApps = useMemo(
-    () => MINIAPPS.filter((app) => canSeeApp(app, (user as ClientSessionUser | null) || null)),
-    [user]
+    () => config.apps.filter((app) => canSeeApp(app, (user as ClientSessionUser | null) || null)),
+    [config.apps, user]
   );
 
   const byId = useMemo(() => new Map(visibleApps.map((app) => [app.id, app])), [visibleApps]);
   const pinnedApps = useMemo(
-    () => (mounted ? pinnedIds.map((id) => byId.get(id)).filter((app): app is Miniapp => !!app) : []),
+    () => (mounted ? pinnedIds.map((id) => byId.get(id)).filter((app): app is ResolvedMiniapp => !!app) : []),
     [mounted, pinnedIds, byId]
   );
   const recentApps = useMemo(
@@ -258,11 +255,13 @@ export default function StorePage() {
   }, [visibleApps, category, normalizedQuery]);
 
   const groups = useMemo(() => {
-    return MINIAPP_CATEGORIES.map((item) => ({
-      ...item,
-      apps: filteredApps.filter((app) => app.category === item.id),
-    })).filter((group) => group.apps.length > 0);
-  }, [filteredApps]);
+    return config.categories
+      .map((item) => ({
+        ...item,
+        apps: filteredApps.filter((app) => app.category === item.id),
+      }))
+      .filter((group) => group.apps.length > 0);
+  }, [config.categories, filteredApps]);
 
   const countByCategory = useMemo(() => {
     const counts = new Map<string, number>();
@@ -287,10 +286,8 @@ export default function StorePage() {
             <div className="text-[9.5px] font-semibold uppercase tracking-[0.18em] text-white/60">
               Không gian nghiệp vụ
             </div>
-            <h1 className="mt-1 text-xl font-semibold tracking-tight sm:text-2xl">Kho ứng dụng</h1>
-            <p className="mt-1 max-w-xl text-[11.5px] leading-5 text-white/70">
-              Mỗi nghiệp vụ là một ứng dụng riêng. Mở đúng việc cần làm, không phải nhớ menu.
-            </p>
+            <h1 className="mt-1 text-xl font-semibold tracking-tight sm:text-2xl">{config.store.title}</h1>
+            <p className="mt-1 max-w-xl text-[11.5px] leading-5 text-white/70">{config.store.description}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="rounded-lg border border-white/15 bg-white/10 px-3 py-1.5 backdrop-blur-sm">
@@ -325,7 +322,7 @@ export default function StorePage() {
           <FilterChip active={category === "all"} onClick={() => setCategory("all")}>
             Tất cả ({visibleApps.length})
           </FilterChip>
-          {MINIAPP_CATEGORIES.map((item) => (
+          {config.categories.map((item) => (
             <FilterChip
               key={item.id}
               active={category === item.id}
@@ -413,6 +410,7 @@ export default function StorePage() {
                 <AppCard
                   key={app.id}
                   app={app}
+                  categories={config.categories}
                   pinned={pinnedIds.includes(app.id)}
                   recentAt={recentById.get(app.id)}
                   onTogglePin={togglePin}

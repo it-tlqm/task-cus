@@ -39,9 +39,11 @@ import {
   X,
 } from "lucide-react";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useUiConfig } from "@/hooks/useUiConfig";
 import { MiniappHeader } from "@/components/v5/MiniappHeader";
 import { MiniappIcon } from "@/components/v5/miniapp-icon";
-import { findMiniappByPath, miniappNavigation, MINIAPP_ACCENTS } from "@/config/miniapps";
+import { MINIAPP_ACCENTS } from "@/config/miniapps";
+import { findMiniappByPathIn, findPageTitle, type ResolvedMiniapp } from "@/config/ui-default";
 import { ProductTour } from "@/components/v5/ProductTour";
 import NotificationQuickView from "@/components/notifications/NotificationQuickView";
 import CommandPalette from "@/components/layout/CommandPalette";
@@ -112,56 +114,23 @@ const NAV_SECTIONS: Array<{ label: string; items: NavItem[] }> = [
   },
 ];
 
-const PAGE_TITLES: Array<[string, string]> = [
-  ["/store", "Kho ứng dụng"],
-  ["/v5/giao-ban/nhap", "Nhập số liệu"],
-  ["/v5/giao-ban", "Số liệu giao ban"],
-  ["/v5", "Tổng quan điều hành"],
-  ["/dashboard/v4", "Bảng điều hành V4"],
-  ["/dashboard", "Bảng điều hành"],
-  ["/v5/giao-ban/nhap", "Nhập số liệu"],
-  ["/giao-ban/nhap", "Nhập số liệu"],
-  ["/giao-ban/cau-hinh", "Cấu hình giao ban"],
-  ["/giao-ban/bao-cao", "Báo cáo giao ban"],
-  ["/giao-ban", "Số liệu giao ban"],
-  ["/tasks", "Công việc"],
-  ["/plans", "Kế hoạch"],
-  ["/approvals", "Phê duyệt"],
-  ["/my-work", "Công chức nhận việc"],
-  ["/routine", "Nhật ký ca trực"],
-  ["/meetings", "Cuộc họp"],
-  ["/calendar", "Lịch công tác"],
-  ["/roster", "Lịch trực"],
-  ["/leaves", "Nghỉ phép"],
-  ["/reports", "Báo cáo"],
-  ["/monthly-results", "Kết quả tháng"],
-  ["/products", "Sản phẩm"],
-  ["/docs", "Tài liệu"],
-  ["/admin", "Quản trị"],
-  ["/huong-dan", "Hướng dẫn"],
-];
-
 function isActivePath(pathname: string, href: string): boolean {
   if (pathname === href) return true;
   if (href === "/v5" || href === "/dashboard" || href === "/admin") return false;
   return pathname.startsWith(`${href}/`);
 }
 
-function navItemAppId(href: string): string | null {
-  return findMiniappByPath(href.split("?")[0])?.id || null;
-}
-
 function SidebarNav({
   pathname,
   onNavigate,
   role,
-  appId,
+  app,
   activeClassName,
 }: {
   pathname: string;
   onNavigate?: () => void;
   role?: string;
-  appId?: string | null;
+  app?: ResolvedMiniapp | null;
   activeClassName?: string;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -176,7 +145,7 @@ function SidebarNav({
     );
   }
 
-  const appNav = (appId ? miniappNavigation(appId) : []).filter(
+  const appNav = (app?.nav || []).filter(
     (item) => !(item.href === "/routine" && role === "UNIT_LEADER")
   );
 
@@ -215,9 +184,9 @@ function SidebarNav({
   return (
     <nav className="min-h-0 flex-1 overflow-y-auto px-2.5 py-3">
       {NAV_SECTIONS.map((section) => {
-        const items = section.items
-          .filter((item) => !(item.href === "/routine" && role === "UNIT_LEADER"))
-          .filter((item) => !appId || navItemAppId(item.href) === appId);
+        const items = section.items.filter(
+          (item) => !(item.href === "/routine" && role === "UNIT_LEADER")
+        );
         if (items.length === 0) return null;
 
         const isCollapsed = !!collapsed[section.label];
@@ -264,13 +233,13 @@ function SidebarNav({
   );
 }
 
-function BrandBlock() {
+function BrandBlock({ unitName, tagline }: { unitName: string; tagline: string }) {
   return (
     <div className="flex h-14 items-center gap-2.5 border-b border-v5-line px-4">
-      <img src="/images/logo-haiquan.png" alt="Hải quan Tà Lùng" className="h-8 w-8 rounded-full object-contain" />
+      <img src="/images/logo-haiquan.png" alt={unitName} className="h-8 w-8 rounded-full object-contain" />
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[13px] font-semibold leading-tight">Hải quan Tà Lùng</div>
-        <div className="truncate text-[10px] text-v5-muted">Không gian điều hành</div>
+        <div className="truncate text-[13px] font-semibold leading-tight">{unitName}</div>
+        <div className="truncate text-[10px] text-v5-muted">{tagline}</div>
       </div>
       <ChevronDown className="h-3.5 w-3.5 text-v5-muted" />
     </div>
@@ -280,9 +249,11 @@ function BrandBlock() {
 function StoreLink({
   pathname,
   onNavigate,
+  label,
 }: {
   pathname: string;
   onNavigate?: () => void;
+  label: string;
 }) {
   const active = pathname === "/store";
   return (
@@ -297,7 +268,7 @@ function StoreLink({
       )}
     >
       <LayoutGrid className="h-4 w-4" />
-      <span className="flex-1">Kho ứng dụng</span>
+      <span className="flex-1">{label}</span>
       <ChevronRight className="h-3.5 w-3.5" />
     </Link>
   );
@@ -343,12 +314,13 @@ function UserCard({ user }: { user: ReturnType<typeof usePermissions>["user"] })
 export function V5Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { user } = usePermissions();
+  const { config } = useUiConfig();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
-  const pageTitle = PAGE_TITLES.find(([prefix]) => pathname === prefix || pathname.startsWith(`${prefix}/`))?.[1] || "Không gian điều hành";
-  const rawApp = findMiniappByPath(pathname);
+  const pageTitle = findPageTitle(config.pageTitles, pathname);
+  const rawApp = findMiniappByPathIn(config.apps, pathname);
   const currentApp =
     rawApp && (!rawApp.roles || !user || rawApp.roles.includes(user.role)) ? rawApp : null;
   const today = new Intl.DateTimeFormat("vi-VN", {
@@ -390,12 +362,12 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="v5-shell min-h-screen bg-v5-bg text-v5-ink">
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col border-r border-v5-line bg-v5-surface lg:flex">
-        <BrandBlock />
-        <StoreLink pathname={pathname} />
+        <BrandBlock unitName={config.branding.unitName} tagline={config.branding.tagline} />
+        <StoreLink pathname={pathname} label={config.store.title} />
         <SidebarNav
           pathname={pathname}
           role={user?.role}
-          appId={currentApp?.id || null}
+          app={currentApp}
           activeClassName={
             currentApp
               ? `${MINIAPP_ACCENTS[currentApp.accent].soft} ${MINIAPP_ACCENTS[currentApp.accent].text}`
@@ -415,7 +387,7 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
           />
           <aside className="relative flex h-full w-[88%] max-w-[310px] flex-col border-r border-v5-line bg-v5-surface shadow-2xl">
             <div className="flex items-center justify-between border-b border-v5-line pr-2">
-              <BrandBlock />
+              <BrandBlock unitName={config.branding.unitName} tagline={config.branding.tagline} />
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
@@ -425,12 +397,16 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <StoreLink pathname={pathname} onNavigate={() => setMobileOpen(false)} />
+            <StoreLink
+              pathname={pathname}
+              onNavigate={() => setMobileOpen(false)}
+              label={config.store.title}
+            />
             <SidebarNav
               pathname={pathname}
               onNavigate={() => setMobileOpen(false)}
               role={user?.role}
-              appId={currentApp?.id || null}
+              app={currentApp}
               activeClassName={
                 currentApp
                   ? `${MINIAPP_ACCENTS[currentApp.accent].soft} ${MINIAPP_ACCENTS[currentApp.accent].text}`
@@ -518,7 +494,7 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
         <main className="mx-auto w-full max-w-[1760px] px-3 pb-8 pt-3 lg:px-5 lg:pt-4">
           {currentApp && pathname !== "/store" && (
             <div className="mb-3">
-              <MiniappHeader app={currentApp} pathname={pathname} />
+              <MiniappHeader app={currentApp} pathname={pathname} categories={config.categories} />
             </div>
           )}
           {children}

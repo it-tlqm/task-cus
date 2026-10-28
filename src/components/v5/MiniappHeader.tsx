@@ -3,12 +3,8 @@
 import Link from "next/link";
 import { ArrowLeftRight, LayoutGrid } from "lucide-react";
 import { MiniappIcon } from "@/components/v5/miniapp-icon";
-import {
-  MINIAPP_ACCENTS,
-  miniappCategoryLabel,
-  miniappNavigation,
-  type Miniapp,
-} from "@/config/miniapps";
+import { MINIAPP_ACCENTS, type MiniappCategory } from "@/config/miniapps";
+import { categoryLabel, type ResolvedMiniapp } from "@/config/ui-default";
 import { cn } from "@/lib/utils";
 
 function isActive(pathname: string, href: string): boolean {
@@ -16,9 +12,17 @@ function isActive(pathname: string, href: string): boolean {
   return pathname.startsWith(`${href}/`);
 }
 
-export function MiniappHeader({ app, pathname }: { app: Miniapp; pathname: string }) {
+export function MiniappHeader({
+  app,
+  pathname,
+  categories,
+}: {
+  app: ResolvedMiniapp;
+  pathname: string;
+  categories: MiniappCategory[];
+}) {
   const accent = MINIAPP_ACCENTS[app.accent];
-  const nav = miniappNavigation(app.id);
+  const nav = app.nav;
 
   return (
     <section
@@ -35,7 +39,7 @@ export function MiniappHeader({ app, pathname }: { app: Miniapp; pathname: strin
               <h1 className="truncate text-[15px] font-semibold tracking-tight text-v5-ink">{app.name}</h1>
               <span className={`hidden items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-semibold sm:inline-flex ${accent.soft} ${accent.text}`}>
                 <span className={`h-1.5 w-1.5 rounded-full ${accent.dot}`} />
-                {miniappCategoryLabel(app.category)}
+                {categoryLabel(categories, app.category)}
               </span>
             </div>
             <p className="mt-0.5 hidden line-clamp-1 text-[11px] text-v5-muted sm:block">{app.description}</p>

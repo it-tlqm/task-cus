@@ -62,26 +62,26 @@ check("App quản trị đều khai báo quyền", adminApps.every((app) => (app
 console.log("\n=== Giao diện Kho ứng dụng ===");
 const store = read("src/app/store/page.tsx");
 check("Có tìm kiếm ứng dụng", store.includes('aria-label="Tìm ứng dụng"'));
-check("Có lọc theo nhóm", store.includes("MINIAPP_CATEGORIES.map"));
+check("Có lọc theo nhóm", store.includes("config.categories.map"));
 check("Có ghim ứng dụng", store.includes("PIN_KEY") && store.includes("Đã ghim"));
 check("Có dùng gần đây", store.includes("RECENT_KEY") && store.includes("Dùng gần đây"));
 check("Có thẻ ứng dụng", store.includes('data-testid="miniapp-card"'));
 check("Có trạng thái rỗng", store.includes("Không tìm thấy ứng dụng phù hợp"));
 check("Có ghi chú quyền", store.includes("Ứng dụng hiển thị theo quyền"));
-check("Thẻ app có lối tắt nghiệp vụ", store.includes("miniappNavigation(app.id)"));
+check("Thẻ app có lối tắt nghiệp vụ", store.includes("app.nav") && store.includes("config.apps"));
 check("Lịch sử gần đây có thời gian", store.includes("relativeTime") && store.includes("RECENT_KEY"));
 check("Có xóa lịch sử gần đây", store.includes("Xóa lịch sử"));
 check("Có hero Kho ứng dụng", store.includes("Không gian nghiệp vụ"));
 
 const header = read("src/components/v5/MiniappHeader.tsx");
-check("Có app header riêng", header.includes("miniappNavigation(app.id)") && header.includes("Kho ứng dụng"));
+check("Có app header riêng", header.includes("app.nav") && header.includes("Kho ứng dụng"));
 check("Mobile có menu nhanh trong header", header.includes("lg:hidden"));
 
 const shell = read("src/components/v5/V5Shell.tsx");
 check("Sidebar có Kho ứng dụng", shell.includes("<StoreLink"));
 check("Shell render app header", shell.includes("<MiniappHeader"));
-check("Menu sidebar lấy từ registry", shell.includes("miniappNavigation(appId)"));
-check("Shell nhận diện app hiện tại", shell.includes("findMiniappByPath(pathname)"));
+check("Menu sidebar lấy từ registry", shell.includes("app?.nav"));
+check("Shell nhận diện app hiện tại", shell.includes("findMiniappByPathIn(config.apps"));
 check("Store không hiện menu nghiệp vụ", shell.includes('pathname === "/store"'));
 
 const login = read("src/app/login/page.tsx");

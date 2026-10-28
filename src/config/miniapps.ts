@@ -261,6 +261,7 @@ export const MINIAPP_NAVIGATION: Record<string, MiniappNavItem[]> = {
     { label: "Giám sát", href: "/admin/supervisions", icon: "activity" },
     { label: "Nhật ký hệ thống", shortLabel: "Nhật ký", href: "/admin/audit", icon: "list-checks" },
     { label: "Cấu hình hệ thống", shortLabel: "Cấu hình", href: "/admin/system", icon: "settings" },
+    { label: "Giao diện & tên hiển thị", shortLabel: "Giao diện", href: "/admin/ui", icon: "layout-dashboard" },
     { label: "Phản hồi", href: "/admin/feedback", icon: "message-square" },
   ],
   "huong-dan": [{ label: "Hướng dẫn", href: "/huong-dan", icon: "circle-help" }],
