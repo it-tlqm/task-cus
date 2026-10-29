@@ -273,7 +273,10 @@ export default function StorePage() {
 
   return (
     <div className="space-y-4 pb-10">
-      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-v5-accent via-v5-accent to-[#2A4B7C] px-4 py-4 text-white shadow-sm sm:px-5 sm:py-5">
+      <section
+        data-tour="store-hero"
+        className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-v5-accent via-v5-accent to-[#2A4B7C] px-4 py-4 text-white shadow-sm sm:px-5 sm:py-5"
+      >
         <div
           className="pointer-events-none absolute inset-0 opacity-25"
           style={{
@@ -306,7 +309,10 @@ export default function StorePage() {
         </div>
       </section>
 
-      <div className="flex flex-col gap-3 rounded-xl border border-v5-line bg-v5-surface p-3 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+      <div
+        data-tour="store-search"
+        className="flex flex-col gap-3 rounded-xl border border-v5-line bg-v5-surface p-3 shadow-sm lg:flex-row lg:items-center lg:justify-between"
+      >
         <div className="relative w-full lg:max-w-md">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-v5-muted" />
           <input
@@ -405,7 +411,7 @@ export default function StorePage() {
                 {group.apps.length} ứng dụng
               </span>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            <div data-tour="store-grid" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
               {group.apps.map((app) => (
                 <AppCard
                   key={app.id}

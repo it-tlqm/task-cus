@@ -96,7 +96,7 @@ export default function ReportTemplatesPage() {
         description="Lưu trữ và chọn mẫu đang áp dụng. File mẫu được giữ trong kho riêng, tải qua route có kiểm tra đăng nhập."
       />
 
-      <Card className="space-y-3 p-4">
+      <Card data-tour="template-upload" className="space-y-3 p-4">
         <div className="text-sm font-semibold text-v5-ink">Thêm mẫu mới</div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div>
@@ -161,7 +161,7 @@ export default function ReportTemplatesPage() {
         </Button>
       </Card>
 
-      <Card className="overflow-hidden p-0">
+      <Card data-tour="template-list" className="overflow-hidden p-0">
         {loading ? (
           <div className="flex items-center justify-center gap-2 p-8 text-sm text-v5-muted">
             <Loader2 className="h-4 w-4 animate-spin" /> Đang tải kho mẫu…

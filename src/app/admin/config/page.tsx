@@ -267,7 +267,7 @@ export default function AdminConfigPage() {
       )}
 
       <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
-        <Card className="h-fit p-2">
+        <Card data-tour="config-domains" className="h-fit p-2">
           <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-v5-muted">
             Nhóm cấu hình
           </div>
@@ -292,7 +292,7 @@ export default function AdminConfigPage() {
         </Card>
 
         <div className="space-y-3">
-          <Card className="space-y-3 p-4">
+          <Card data-tour="config-scope" className="space-y-3 p-4">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <div className="text-sm font-semibold text-v5-ink">{currentDomain?.name}</div>
@@ -371,7 +371,7 @@ export default function AdminConfigPage() {
             </div>
           </Card>
 
-          <Card className="space-y-2 p-3">
+          <Card data-tour="config-editor" className="space-y-2 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-[11px] font-semibold text-v5-ink">Bản nháp / đang sửa</div>
               <div className="flex gap-2">

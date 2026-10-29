@@ -195,7 +195,7 @@ export default function V5GiaoBanPage() {
       </header>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-v5-line">
-        <nav className="flex gap-5">
+        <nav data-tour="giao-ban-tabs" className="flex gap-5">
           {[
             { key: "tonghop" as const, label: t("giao_ban.tabs.summary", "Tổng hợp") },
             { key: "chitiet" as const, label: t("giao_ban.tabs.detail", "Theo chỉ tiêu") },

@@ -969,7 +969,7 @@ function MyWorkPageContent() {
         </section>
 
         {/* THANH SỐ LIỆU TỔNG QUAN HÔM NAY (4 KPI CARDS) */}
-        <section className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <section data-tour="my-work-kpi" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
           <StatCard
             label="Cần xử lý hôm nay"
             value={String(myStats.active).padStart(2, "0")}

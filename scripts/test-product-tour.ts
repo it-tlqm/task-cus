@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { SCREEN_TOURS, findScreenTour } from "../src/config/screen-tours";
 
 const root = process.cwd();
 let pass = 0;
@@ -11,40 +12,57 @@ function check(label: string, ok: boolean, detail?: unknown) {
 }
 const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
 
+console.log("=== Danh mục tour theo màn hình ===");
+check("Có ít nhất 10 tour", SCREEN_TOURS.length >= 10, SCREEN_TOURS.length);
+check("Mã tour không trùng", new Set(SCREEN_TOURS.map((tour) => tour.id)).size === SCREEN_TOURS.length);
+check("Mọi tour có ít nhất 2 bước", SCREEN_TOURS.every((tour) => tour.steps.length >= 2));
+check("Mọi bước có selector", SCREEN_TOURS.every((tour) => tour.steps.every((step) => step.selectors.length > 0)));
+check("Mọi tour có đường dẫn", SCREEN_TOURS.every((tour) => tour.pathPrefixes.length > 0));
+
+console.log("\n=== Nhận diện tour theo URL ===");
+check("My Work", findScreenTour("/my-work").id === "my-work");
+check("Giao ban", findScreenTour("/v5/giao-ban").id === "giao-ban");
+check("Nhập liệu", findScreenTour("/v5/giao-ban/nhap").id === "entry");
+check("Tổng quan", findScreenTour("/v5").id === "dashboard");
+check("Báo cáo", findScreenTour("/reports").id === "reports");
+check("Quản trị cấu hình", findScreenTour("/admin/config").id === "admin-config");
+check("Kho mẫu", findScreenTour("/admin/report-templates").id === "report-templates");
+check("Trang lạ dùng tour chung", findScreenTour("/khong-ton-tai").id === "generic");
+
+console.log("\n=== Product Tour ===");
 const tour = read("src/components/v5/ProductTour.tsx");
-console.log("=== Product Tour ===");
-check("Có đủ 6 bước", (tour.match(/route: "/g) || []).length === 6, (tour.match(/route: "/g) || []).length);
-check("Bước 1 là Tổng quan", tour.includes('route: "/v5"') && tour.includes("dashboard-summary"));
-check("Bước 2 là Giao ban", tour.includes('route: "/v5/giao-ban"') && tour.includes("giao-ban-summary"));
-check("Bước 3 là Nhập số liệu", tour.includes('route: "/v5/giao-ban/nhap"') && tour.includes("entry-modes"));
-check("Bước 4 là Công việc", tour.includes('route: "/my-work"') && tour.includes("task-list"));
-check("Bước 5 là Báo cáo", tour.includes('route: "/reports"') && tour.includes("export-btns"));
-check("Bước 6 là Thông báo", tour.includes("notifications"));
-check("Có spotlight", tour.includes("boxShadow") && tour.includes("border-v5-gold"));
-check("Có tiến độ bước", tour.includes("stepIndex + 1") && tour.includes("STEPS.length"));
-check("Có Bỏ qua", tour.includes("Bỏ qua"));
-check("Có Quay lại / Tiếp tục", tour.includes("Quay lại") && tour.includes("Tiếp tục"));
-check("Có Hoàn tất", tour.includes("Hoàn tất"));
-check("Lưu trạng thái theo tài khoản", tour.includes("talung.productTour.v1.") && tour.includes("user?.username"));
-check("Tự chạy lần đầu", tour.includes("readCompleted(storageKey)") && tour.includes("1400"));
+check("Dùng tour theo màn hình", tour.includes("findScreenTour(pathname)"));
+check("Không tự điều hướng giữa các màn hình", !tour.includes("router.push"));
+check("Lưu trạng thái theo màn hình", tour.includes("talung.screenTour.v1."));
+check("Tự chạy lần đầu mỗi màn hình", tour.includes("readCompleted(storageKey)") && tour.includes("1400"));
 check("Mở lại bằng ?tour=1", tour.includes('get("tour") === "1"'));
-check("Có sự kiện mở tour", tour.includes("talung:start-tour"));
-check("Điều hướng theo bước", tour.includes("router.push(step.route)"));
+check("Có nút đóng / bỏ qua", tour.includes("Bỏ qua") && tour.includes("Đóng hướng dẫn"));
+check("Có tiến độ bước", tour.includes("stepIndex + 1") && tour.includes("tour.steps.length"));
 check("Bám theo cuộn/resize", tour.includes('window.addEventListener("scroll"') && tour.includes('window.addEventListener("resize"'));
 check("Đóng bằng Escape", tour.includes('event.key === "Escape"'));
 
-console.log("\n=== Gắn vào giao diện ===");
+console.log("\n=== Điểm neo trong giao diện ===");
+const pageHeader = read("src/components/v5/ui/page-header.tsx");
+check("PageHeader có điểm neo", pageHeader.includes('data-tour="page-header"') && pageHeader.includes('data-tour="page-actions"'));
 const shell = read("src/components/v5/V5Shell.tsx");
-check("Shell render ProductTour", shell.includes("<ProductTour />"));
-check("Chuông thông báo có điểm neo", shell.includes('data-tour="notifications"'));
+check("Main có điểm neo", shell.includes('data-tour="page-content"'));
+check("Nút Hướng dẫn mở tour màn hình", shell.includes("startProductTour()"));
+const store = read("src/app/store/page.tsx");
+check("Store có điểm neo", store.includes('data-tour="store-hero"') && store.includes('data-tour="store-search"') && store.includes('data-tour="store-grid"'));
 const dashboard = read("src/app/v5/page.tsx");
-check("Tổng quan có điểm neo", dashboard.includes('data-tour="dashboard-summary"'));
-const giaoBan = read("src/app/v5/giao-ban/page.tsx");
-check("Giao ban có điểm neo", giaoBan.includes('data-tour="giao-ban-summary"'));
-const entry = read("src/app/v5/giao-ban/nhap/page.tsx");
-check("Nhập liệu có điểm neo", entry.includes('data-tour="entry-modes"'));
+check("Dashboard có điểm neo KPI", dashboard.includes('data-tour="dashboard-kpi"'));
+const myWork = read("src/app/my-work/page.tsx");
+check("My Work có điểm neo KPI", myWork.includes('data-tour="my-work-kpi"'));
+const reports = read("src/app/reports/page.tsx");
+check("Báo cáo có điểm neo tab", reports.includes('data-tour="report-tabs"'));
+const plans = read("src/app/plans/page.tsx");
+check("Kế hoạch có điểm neo toolbar/nội dung", plans.includes('data-tour="plans-toolbar"') && plans.includes('data-tour="plans-content"'));
+const configPage = read("src/app/admin/config/page.tsx");
+check("Cấu hình có điểm neo", configPage.includes('data-tour="config-domains"') && configPage.includes('data-tour="config-editor"'));
+const templatePage = read("src/app/admin/report-templates/page.tsx");
+check("Kho mẫu có điểm neo", templatePage.includes('data-tour="template-upload"') && templatePage.includes('data-tour="template-list"'));
 const help = read("src/app/huong-dan/page.tsx");
-check("Hướng dẫn có nút bắt đầu tour", help.includes("/v5?tour=1") && help.includes("Bắt đầu tour"));
+check("Hướng dẫn có danh sách tour", help.includes("SCREEN_TOURS.map") && help.includes("Tour theo màn hình"));
 
 console.log(`\nKẾT QUẢ: ${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);

@@ -493,7 +493,10 @@ function ReportsContent() {
       </div>
 
       {/* VIEW TABS BAR */}
-      <div className="mb-3 flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-v5-line bg-v5-surface p-1">
+      <div
+        data-tour="report-tabs"
+        className="mb-3 flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-v5-line bg-v5-surface p-1"
+      >
         {[
           { key: "preview" as const, label: t("reports.tabs.preview", "Báo cáo") },
           { key: "builder" as const, label: t("reports.tabs.builder", "Mẫu báo cáo") },

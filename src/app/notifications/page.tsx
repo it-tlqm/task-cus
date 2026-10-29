@@ -209,7 +209,7 @@ export default function NotificationsPage() {
           </div>
         )}
 
-        <div data-tour="filter-tabs">
+        <div data-tour="notifications-filter">
           <FilterBar>
             <FilterChip
               active={activeFilter === "all"}
@@ -257,7 +257,7 @@ export default function NotificationsPage() {
         </div>
 
         {/* FEED TIMELINE */}
-        <div className="flex flex-col gap-4">
+        <div data-tour="notifications-feed" className="flex flex-col gap-4">
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between px-1">
               <span className="font-label-sm text-label-sm text-primary uppercase tracking-wider font-bold">

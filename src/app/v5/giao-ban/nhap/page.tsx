@@ -446,7 +446,10 @@ export default function V5EntryPage() {
         </div>
       </header>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-v5-line pb-2">
+      <div
+        data-tour="entry-period"
+        className="flex flex-wrap items-center justify-between gap-3 border-b border-v5-line pb-2"
+      >
         <div className="flex rounded-md border border-v5-line bg-v5-surface p-0.5">
           {ENTRY_PERIODS.map((period) => (
             <button

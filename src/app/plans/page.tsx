@@ -1749,7 +1749,10 @@ export default function PlansPage() {
           </div>
 
           {/* View Mode Switcher + Interactive Filters */}
-          <div className="sticky top-14 z-20 mt-space-lg flex flex-col gap-space-md rounded-lg border border-v5-line bg-v5-surface/95 p-2 backdrop-blur lg:flex-row lg:items-center lg:justify-between">
+          <div
+            data-tour="plans-toolbar"
+            className="sticky top-14 z-20 mt-space-lg flex flex-col gap-space-md rounded-lg border border-v5-line bg-v5-surface/95 p-2 backdrop-blur lg:flex-row lg:items-center lg:justify-between"
+          >
             {/* Tabs lọc theo kỳ thật + Góc nhìn Gantt */}
             <div className="flex flex-wrap items-center gap-1 rounded-lg bg-v5-bg p-1">
               {(
@@ -1888,7 +1891,10 @@ export default function PlansPage() {
 
         {/* Góc nhìn Gantt — timeline nhiệm vụ liên kết của kế hoạch đang chọn (dữ liệu thật) */}
         {viewMode === "gantt" && (
-          <div className="bg-v5-surface rounded-xl shadow-sm overflow-hidden flex flex-col border border-v5-line/50">
+          <div
+            data-tour="plans-content"
+            className="bg-v5-surface rounded-xl shadow-sm overflow-hidden flex flex-col border border-v5-line/50"
+          >
             <div className="px-space-lg py-2.5 bg-primary-container text-on-primary text-label-sm font-label-sm flex items-center gap-2">
               <V5Icon name="view_timeline" className="text-secondary-fixed text-[18px]" />
               <span>
@@ -1968,7 +1974,10 @@ export default function PlansPage() {
         )}
 
         {/* Main Administrative Data-Dense Table (Excel Grid Representation - Stitch d8279bd2bf0c4198b665f567223d0bf4) */}
-        <div className="bg-v5-surface rounded-xl shadow-sm overflow-hidden flex flex-col border border-v5-line/50">
+        <div
+          data-tour="plans-content"
+          className="bg-v5-surface rounded-xl shadow-sm overflow-hidden flex flex-col border border-v5-line/50"
+        >
           {/* Business rules: giữ chi tiết nhưng thu gọn để không chiếm chỗ bảng */}
           <details className="group border-b border-primary/20 bg-primary-container text-on-primary">
             <summary className="flex cursor-pointer list-none items-center gap-2 px-space-lg py-2 text-label-sm font-label-sm [&::-webkit-details-marker]:hidden">

@@ -46,7 +46,7 @@ import { MiniappHeader } from "@/components/v5/MiniappHeader";
 import { MiniappIcon } from "@/components/v5/miniapp-icon";
 import { MINIAPP_ACCENTS } from "@/config/miniapps";
 import { findMiniappByPathIn, findPageTitle, type ResolvedMiniapp } from "@/config/ui-default";
-import { ProductTour } from "@/components/v5/ProductTour";
+import { ProductTour, startProductTour } from "@/components/v5/ProductTour";
 import NotificationQuickView from "@/components/notifications/NotificationQuickView";
 import CommandPalette from "@/components/layout/CommandPalette";
 import { cn } from "@/lib/utils";
@@ -487,10 +487,14 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
                   <Settings2 className="h-4 w-4" />
                 </Link>
               </Button>
-              <Button variant="ghost" size="icon" aria-label="Trợ giúp" asChild className="hidden md:inline-flex">
-                <Link href="/huong-dan">
-                  <CircleHelp className="h-4 w-4" />
-                </Link>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Hướng dẫn màn hình này"
+                className="hidden md:inline-flex"
+                onClick={() => startProductTour()}
+              >
+                <CircleHelp className="h-4 w-4" />
               </Button>
               <div className="ml-1 grid h-7 w-7 place-items-center rounded-full bg-v5-accent text-[10px] font-bold text-white">
                 {(user?.fullName || "HQ").slice(0, 2).toUpperCase()}
@@ -499,7 +503,10 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1760px] px-3 pb-8 pt-3 lg:px-5 lg:pt-4">
+        <main
+          data-tour="page-content"
+          className="mx-auto w-full max-w-[1760px] px-3 pb-8 pt-3 lg:px-5 lg:pt-4"
+        >
           {currentApp && pathname !== "/store" && (
             <div className="mb-3">
               <MiniappHeader app={currentApp} pathname={pathname} categories={config.categories} />
