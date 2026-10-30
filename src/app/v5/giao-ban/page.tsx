@@ -22,6 +22,7 @@ import { Card } from "@/components/v5/ui/card";
 import { RevenueSummaryTable } from "@/components/v5/RevenueSummaryTable";
 import { MetricsSummaryTable } from "@/components/v5/MetricsSummaryTable";
 import { RevenueCharts } from "@/components/v5/RevenueCharts";
+import { GroupMetricCards } from "@/components/v5/GroupMetricCards";
 import { fmtMetricCompact } from "@/lib/metric-format";
 
 type PeriodKey = "week" | "month" | "quarter" | "year";
@@ -78,7 +79,7 @@ export default function V5GiaoBanPage() {
   const iso = getIsoWeekFromDate(now);
   const quarter = Math.floor(vn.month / 3) + 1;
   const [period, setPeriod] = useState<PeriodKey>("month");
-  const [tab, setTab] = useState<"tonghop" | "chitiet" | "sohieu">("tonghop");
+  const [tab, setTab] = useState<"dashboard" | "tonghop" | "chitiet" | "sohieu">("dashboard");
   const [summary, setSummary] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -263,6 +264,7 @@ export default function V5GiaoBanPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-v5-line">
         <nav className="flex gap-5">
           {[
+            { key: "dashboard" as const, label: "Dashboard" },
             { key: "tonghop" as const, label: "Tổng hợp" },
             { key: "chitiet" as const, label: "Theo chỉ tiêu" },
             { key: "sohieu" as const, label: "So sánh" },
@@ -298,6 +300,31 @@ export default function V5GiaoBanPage() {
           </div>
         </div>
       </div>
+
+      {tab === "dashboard" && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-v5-ink">Dashboard theo nhóm chỉ tiêu</h2>
+              <p className="text-[11px] text-v5-muted">
+                Thẻ KPI tự sinh từ nhóm &amp; chỉ tiêu đang cấu hình · {periodLabel}
+              </p>
+            </div>
+            {can("metrics.config") && (
+              <Button variant="outline" size="sm" asChild>
+                <Link href="/giao-ban/cau-hinh">
+                  <Settings2 className="h-3.5 w-3.5" /> Tạo nhóm &amp; chỉ tiêu
+                </Link>
+              </Button>
+            )}
+          </div>
+          <GroupMetricCards
+            groups={summary?.groups || []}
+            period={period}
+            periodLabel={periodLabel}
+          />
+        </section>
+      )}
 
       {tab === "tonghop" && (
         <>
