@@ -3,6 +3,7 @@ import ExcelJS from "exceljs";
 import { prisma } from "@/server/db";
 import { authenticateRequest } from "@/server/auth";
 import { getAuthorizedUnitIds, jsonError } from "@/server/guard";
+import { getAttendanceExcludedPersonIds } from "@/server/attendance-scope";
 
 function isoDate(value: Date | string) {
   return new Date(value).toISOString().slice(0, 10);
@@ -78,18 +79,11 @@ export async function GET(req: NextRequest) {
       prisma.attendanceSheet.findUnique({ where: { unitId_month_year: { unitId, month, year } } }),
     ]);
 
-    const adminAccounts = await prisma.account.findMany({
-      where: {
-        personId: { in: peopleRaw.map((person) => person.id) },
-        roleGrants: { some: { role: { code: "SYSTEM_ADMIN" } } },
-      },
-      select: { personId: true },
-    });
-    const adminIds = new Set(adminAccounts.map((account) => account.personId));
+    const excludedIds = await getAttendanceExcludedPersonIds(peopleRaw.map((person) => person.id));
     const isLeader = (person: (typeof peopleRaw)[number]) =>
       person.assignments.some((assignment) => /lãnh đạo|trưởng|phó/i.test(assignment.position?.title || ""));
     const people = peopleRaw
-      .filter((person) => !adminIds.has(person.id))
+      .filter((person) => !excludedIds.has(person.id))
       .sort((a, b) => {
         if (isLeader(a) !== isLeader(b)) return isLeader(a) ? -1 : 1;
         return a.fullName.localeCompare(b.fullName, "vi");

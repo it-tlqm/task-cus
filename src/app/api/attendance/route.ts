@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/server/db";
 import { authenticateRequest } from "@/server/auth";
 import { getAuthorizedUnitIds, jsonError } from "@/server/guard";
+import { getAttendanceExcludedPersonIds } from "@/server/attendance-scope";
 
 const SYMBOLS = new Set(["X", "1/2", "P", "KP", "CT", "OFF"]);
 
@@ -86,15 +87,8 @@ export async function GET(req: NextRequest) {
       }),
     ]);
 
-    const adminAccounts = await prisma.account.findMany({
-      where: {
-        personId: { in: people.map((person) => person.id) },
-        roleGrants: { some: { role: { code: "SYSTEM_ADMIN" } } },
-      },
-      select: { personId: true },
-    });
-    const adminIds = new Set(adminAccounts.map((account) => account.personId));
-    const attendancePeople = people.filter((person) => !adminIds.has(person.id));
+    const excludedIds = await getAttendanceExcludedPersonIds(people.map((person) => person.id));
+    const attendancePeople = people.filter((person) => !excludedIds.has(person.id));
 
     const [entries, grades, handovers, leaves] = sheet
       ? await Promise.all([
@@ -191,15 +185,8 @@ export async function POST(req: NextRequest) {
           : { status: "ACTIVE", assignments: { some: { unitId: { in: scope.ids } } } },
         select: { id: true },
       });
-      const adminAccounts = await prisma.account.findMany({
-        where: {
-          personId: { in: peopleRows.map((person) => person.id) },
-          roleGrants: { some: { role: { code: "SYSTEM_ADMIN" } } },
-        },
-        select: { personId: true },
-      });
-      const adminIds = new Set(adminAccounts.map((account) => account.personId));
-      const personIds = peopleRows.map((person) => person.id).filter((id) => !adminIds.has(id));
+      const excludedIds = await getAttendanceExcludedPersonIds(peopleRows.map((person) => person.id));
+      const personIds = peopleRows.map((person) => person.id).filter((id) => !excludedIds.has(id));
 
       if (action === "clear_day") {
         const result = await prisma.attendanceEntry.deleteMany({
@@ -295,6 +282,122 @@ export async function POST(req: NextRequest) {
         );
         return NextResponse.json({ success: true, count: leaves.length });
       }
+    }
+
+    if (action === "paint" || action === "range_fill") {
+      const peopleRows = await prisma.person.findMany({
+        where: scope.isRoot
+          ? { status: "ACTIVE" }
+          : { status: "ACTIVE", assignments: { some: { unitId: { in: scope.ids } } } },
+        select: { id: true },
+      });
+      const excludedIds = await getAttendanceExcludedPersonIds(peopleRows.map((person) => person.id));
+      const allowedIds = new Set(peopleRows.map((person) => person.id).filter((id) => !excludedIds.has(id)));
+
+      if (action === "paint") {
+        const rawCells: any[] = Array.isArray(body.cells) ? body.cells : [];
+        if (!rawCells.length) return jsonError("Không có ô cần cập nhật", 400);
+        if (rawCells.length > 2000) return jsonError("Một lần chỉ cập nhật tối đa 2000 ô", 400);
+
+        const deletes: Array<{ personId: string; date: Date }> = [];
+        const upserts: Array<{ personId: string; date: Date; symbol: string }> = [];
+        for (const cell of rawCells) {
+          const personId = String(cell?.personId || "");
+          const date = new Date(`${String(cell?.date || "")}T00:00:00.000Z`);
+          const rawSymbol = cell?.symbol;
+          const symbol = rawSymbol === null || rawSymbol === undefined || rawSymbol === "" ? null : String(rawSymbol);
+          if (!allowedIds.has(personId) || Number.isNaN(date.getTime())) continue;
+          if (symbol !== null && !SYMBOLS.has(symbol)) continue;
+          if (symbol === null) deletes.push({ personId, date });
+          else upserts.push({ personId, date, symbol });
+        }
+
+        if (deletes.length) {
+          await prisma.attendanceEntry.deleteMany({ where: { sheetId: sheet.id, OR: deletes } });
+        }
+        for (let index = 0; index < upserts.length; index += 100) {
+          const chunk = upserts.slice(index, index + 100);
+          await prisma.$transaction(
+            chunk.map((cell) =>
+              prisma.attendanceEntry.upsert({
+                where: { sheetId_personId_date: { sheetId: sheet.id, personId: cell.personId, date: cell.date } },
+                update: { symbol: cell.symbol, markedById: user.personId },
+                create: {
+                  sheetId: sheet.id,
+                  personId: cell.personId,
+                  date: cell.date,
+                  symbol: cell.symbol,
+                  markedById: user.personId,
+                },
+              }),
+            ),
+          );
+        }
+        return NextResponse.json({ success: true, count: upserts.length + deletes.length });
+      }
+
+      const from = new Date(`${String(body.fromDate || "")}T00:00:00.000Z`);
+      const to = new Date(`${String(body.toDate || "")}T00:00:00.000Z`);
+      if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to < from) {
+        return jsonError("Khoảng ngày không hợp lệ", 400);
+      }
+      const dayCount = Math.floor((to.getTime() - from.getTime()) / 86400000) + 1;
+      if (dayCount > 62) return jsonError("Một lần chỉ điền tối đa 62 ngày", 400);
+
+      const rawSymbol = body.symbol;
+      const symbol = rawSymbol === null || rawSymbol === undefined || rawSymbol === "" ? null : String(rawSymbol);
+      if (symbol !== null && !SYMBOLS.has(symbol)) return jsonError("Ký hiệu chấm công không hợp lệ", 400);
+
+      const personIds = Array.from(allowedIds);
+      const dates = Array.from({ length: dayCount }, (_, index) => new Date(from.getTime() + index * 86400000));
+
+      if (symbol === null) {
+        const result = await prisma.attendanceEntry.deleteMany({
+          where: { sheetId: sheet.id, personId: { in: personIds }, date: { in: dates } },
+        });
+        return NextResponse.json({ success: true, count: result.count });
+      }
+
+      let targets = personIds;
+      if (Array.isArray(body.personIds) && body.personIds.length) {
+        const requested = new Set(body.personIds.map((id: any) => String(id)));
+        targets = personIds.filter((id) => requested.has(id));
+      }
+
+      if (body.onlyBlank !== false) {
+        const existing = await prisma.attendanceEntry.findMany({
+          where: { sheetId: sheet.id, personId: { in: targets }, date: { in: dates } },
+          select: { personId: true, date: true },
+        });
+        const existingKeys = new Set(existing.map((entry) => `${entry.personId}|${isoDate(entry.date)}`));
+        const data = [];
+        for (const personId of targets) {
+          for (const date of dates) {
+            if (existingKeys.has(`${personId}|${isoDate(date)}`)) continue;
+            data.push({ sheetId: sheet.id, personId, date, symbol, markedById: user.personId });
+          }
+        }
+        if (data.length) await prisma.attendanceEntry.createMany({ data, skipDuplicates: true });
+        return NextResponse.json({ success: true, count: data.length });
+      }
+
+      const data: Array<{ personId: string; date: Date }> = [];
+      for (const personId of targets) {
+        for (const date of dates) data.push({ personId, date });
+      }
+      for (let index = 0; index < data.length; index += 100) {
+        const chunk = data.slice(index, index + 100);
+        await prisma.$transaction(
+          chunk.map((cell) =>
+            prisma.attendanceEntry.upsert({
+              where: { sheetId_personId_date: { sheetId: sheet.id, personId: cell.personId, date: cell.date } },
+              update: { symbol, markedById: user.personId },
+              create: { sheetId: sheet.id, personId: cell.personId, date: cell.date, symbol, markedById: user.personId },
+            }),
+          ),
+        );
+      }
+      return NextResponse.json({ success: true, count: data.length });
     }
 
     if (action === "mark") {

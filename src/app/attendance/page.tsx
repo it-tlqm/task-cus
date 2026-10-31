@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays,
   CheckCircle2,
@@ -104,13 +104,20 @@ export default function AttendancePage() {
   const [year, setYear] = useState(now.getFullYear());
   const [data, setData] = useState<AttendanceData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [savingCell, setSavingCell] = useState<string | null>(null);
   const [handoverFrom, setHandoverFrom] = useState("");
   const [handoverTo, setHandoverTo] = useState("");
   const [handoverNote, setHandoverNote] = useState("");
   const [handoverBusy, setHandoverBusy] = useState(false);
   const [quickDate, setQuickDate] = useState(() => isoDate(now));
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [brush, setBrush] = useState<string>("X");
+  const [pending, setPending] = useState<Map<string, string | null>>(new Map());
+  const [rangeOpen, setRangeOpen] = useState(false);
+  const [rangeFrom, setRangeFrom] = useState(() => isoDate(now));
+  const [rangeTo, setRangeTo] = useState(() => isoDate(now));
+  const [rangeOnlyBlank, setRangeOnlyBlank] = useState(true);
+  const paintingRef = useRef(false);
+  const pendingRef = useRef(pending);
 
   const canEdit = !!data?.canEdit;
 
@@ -192,24 +199,62 @@ export default function AttendancePage() {
     setHandoverNote(todayHandover?.note || "");
   }, [people, todayHandover?.fromPersonId, todayHandover?.note, tomorrowHandover?.toPersonId]);
 
-  const mark = async (personId: string, date: string, current: string) => {
-    if (!canEdit || !data) return;
-    const index = SYMBOLS.indexOf(current as any);
-    const next = index === -1 ? "X" : index === SYMBOLS.length - 1 ? "" : SYMBOLS[index + 1];
-    const key = `${personId}|${date}`;
-    setSavingCell(key);
+  const viewMap = useMemo(() => {
+    const map = new Map(entryMap);
+    for (const [key, symbol] of pending) {
+      if (symbol === null) {
+        map.delete(key);
+        continue;
+      }
+      const [personId, date] = key.split("|");
+      const current = map.get(key);
+      map.set(key, {
+        id: current?.id || `pending-${key}`,
+        personId,
+        date,
+        symbol,
+        note: current?.note ?? null,
+      });
+    }
+    return map;
+  }, [entryMap, pending]);
+
+  useEffect(() => {
+    pendingRef.current = pending;
+  }, [pending]);
+
+  const applyBrush = useCallback(
+    (personId: string, date: string) => {
+      if (!canEdit) return;
+      const key = `${personId}|${date}`;
+      const symbol = brush === "ERASE" ? null : brush;
+      setPending((prev) => {
+        const next = new Map(prev);
+        next.set(key, symbol);
+        pendingRef.current = next;
+        return next;
+      });
+    },
+    [brush, canEdit],
+  );
+
+  const flushPaint = useCallback(async () => {
+    const cells = Array.from(pendingRef.current.entries()).map(([key, symbol]) => {
+      const [personId, date] = key.split("|");
+      return { personId, date, symbol };
+    });
+    if (!cells.length || !data) return;
+    setPending(new Map());
     try {
       const res = await fetch("/api/attendance", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "mark",
+          action: "paint",
           unitId: data.unit.id,
           month,
           year,
-          personId,
-          date,
-          symbol: next,
+          cells,
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -217,8 +262,60 @@ export default function AttendancePage() {
       await load(false);
     } catch (err: any) {
       toast.error(err.message || "Không lưu được chấm công");
+      await load(false);
+    }
+  }, [data, load, month, year]);
+
+  useEffect(() => {
+    const handleUp = () => {
+      if (!paintingRef.current) return;
+      paintingRef.current = false;
+      void flushPaint();
+    };
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
+    return () => {
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
+    };
+  }, [flushPaint]);
+
+  const fillRange = async (
+    fromDate: string,
+    toDate: string,
+    symbol: string | null,
+    onlyBlank: boolean,
+  ) => {
+    if (!data || bulkBusy) return;
+    setBulkBusy(true);
+    try {
+      const res = await fetch("/api/attendance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "range_fill",
+          unitId: data.unit.id,
+          month,
+          year,
+          fromDate,
+          toDate,
+          symbol,
+          onlyBlank,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Không điền được khoảng ngày");
+      const label = symbol ? SYMBOL_LABEL[symbol] || symbol : "xóa";
+      toast.success(
+        onlyBlank
+          ? `Đã điền ${label} cho ${json.count || 0} ô trống`
+          : `Đã điền ${label} cho ${json.count || 0} ô`,
+      );
+      await load(false);
+    } catch (err: any) {
+      toast.error(err.message || "Không điền được khoảng ngày");
     } finally {
-      setSavingCell(null);
+      setBulkBusy(false);
     }
   };
 
@@ -282,9 +379,11 @@ export default function AttendancePage() {
   const bulk = async (
     action: "mark_all" | "copy_day" | "apply_leaves" | "clear_day",
     dateOverride?: string,
+    symbolOverride?: string,
   ) => {
     if (!data || bulkBusy) return;
     const targetDate = dateOverride || quickDate;
+    const symbol = symbolOverride || brush;
     setBulkBusy(true);
     try {
       const res = await fetch("/api/attendance", {
@@ -296,13 +395,14 @@ export default function AttendancePage() {
           month,
           year,
           date: targetDate,
-          symbol: "X",
+          symbol: symbol === "ERASE" ? "X" : symbol,
         }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || "Không thực hiện được thao tác nhanh");
+      const label = symbol === "ERASE" ? "xóa" : SYMBOL_LABEL[symbol] || symbol;
       const messages: Record<string, string> = {
-        mark_all: `Đã điền X cho ${json.count || 0} người${json.skipped ? `, giữ ${json.skipped} ô đã chấm` : ""}`,
+        mark_all: `Đã điền ${label} cho ${json.count || 0} người${json.skipped ? `, giữ ${json.skipped} ô đã chấm` : ""}`,
         copy_day: `Đã sao chép ${json.count || 0} dòng từ hôm trước${json.skipped ? `, giữ ${json.skipped} ô đã chấm` : ""}`,
         apply_leaves: `Đã điền phép/công tác cho ${json.count || 0} người`,
         clear_day: `Đã xóa ${json.count || 0} dòng của ngày ${targetDate}`,
@@ -458,16 +558,45 @@ export default function AttendancePage() {
         <div className="flex flex-wrap items-center gap-2 border-b border-v5-line px-3 py-2">
           <span className="text-[12px] font-semibold text-v5-ink">Bảng chấm công</span>
           <span className="text-[11px] text-v5-muted">
-            {canEdit ? "Bấm vào ô để đổi ký hiệu: X → 1/2 → P → KP → CT → OFF → trống" : "Chế độ xem"}
+            {canEdit
+              ? "Chọn ký hiệu rồi bấm hoặc kéo qua các ô để chấm. Bấm số ngày để điền cả cột."
+              : "Chế độ xem"}
           </span>
-          <div className="ml-auto flex flex-wrap gap-1.5 text-[10px] text-v5-muted">
-            {SYMBOLS.map((s) => (
-              <span key={s} className="rounded border border-v5-line bg-v5-bg px-1.5 py-0.5">
-                <strong className="text-v5-ink">{s}</strong> {SYMBOL_LABEL[s]}
-              </span>
-            ))}
-          </div>
         </div>
+
+        {canEdit && (
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-v5-line bg-v5-surface px-3 py-2">
+            <span className="mr-1 text-[11px] font-semibold text-v5-ink">Ký hiệu:</span>
+            {SYMBOLS.map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => setBrush(s)}
+                className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] transition-fast ${
+                  brush === s
+                    ? "border-v5-accent bg-v5-accent-soft font-semibold text-v5-accent"
+                    : "border-v5-line bg-v5-bg text-v5-muted hover:text-v5-ink"
+                }`}
+              >
+                <strong>{s}</strong> {SYMBOL_LABEL[s]}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setBrush("ERASE")}
+              className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] transition-fast ${
+                brush === "ERASE"
+                  ? "border-v5-danger bg-v5-danger-soft font-semibold text-v5-danger"
+                  : "border-v5-line bg-v5-bg text-v5-muted hover:text-v5-ink"
+              }`}
+            >
+              Tẩy ô
+            </button>
+            <span className="ml-2 text-[10px] text-v5-muted">
+              Đang chọn: <strong className="text-v5-ink">{brush === "ERASE" ? "Tẩy" : brush}</strong>
+            </span>
+          </div>
+        )}
 
         {canEdit && (
           <div className="flex flex-wrap items-center gap-2 border-b border-v5-line bg-v5-bg/60 px-3 py-2">
@@ -482,10 +611,10 @@ export default function AttendancePage() {
             <button
               type="button"
               disabled={bulkBusy}
-              onClick={() => bulk("mark_all")}
+              onClick={() => (brush === "ERASE" ? bulk("clear_day") : bulk("mark_all"))}
               className="h-8 rounded border border-v5-success/40 bg-v5-success-soft px-2.5 text-[11px] font-semibold text-v5-success disabled:opacity-50"
             >
-              Điền X tất cả
+              {brush === "ERASE" ? "Xóa cả ngày" : `Điền ${brush} cả ngày`}
             </button>
             <button
               type="button"
@@ -506,12 +635,65 @@ export default function AttendancePage() {
             <button
               type="button"
               disabled={bulkBusy}
-              onClick={() => bulk("clear_day")}
-              className="h-8 rounded border border-v5-danger/30 bg-v5-danger-soft px-2.5 text-[11px] font-semibold text-v5-danger disabled:opacity-50"
+              onClick={() => setRangeOpen((open) => !open)}
+              className="h-8 rounded border border-v5-line bg-v5-surface px-2.5 text-[11px] font-semibold text-v5-ink disabled:opacity-50"
             >
-              Xóa ngày
+              Điền khoảng ngày
             </button>
             {bulkBusy && <Loader2 className="h-3.5 w-3.5 animate-spin text-v5-muted" />}
+          </div>
+        )}
+
+        {canEdit && rangeOpen && (
+          <div className="flex flex-wrap items-end gap-2 border-b border-v5-line bg-v5-surface px-3 py-2">
+            <label className="flex flex-col gap-0.5 text-[10px] font-semibold text-v5-muted">
+              Từ ngày
+              <input
+                type="date"
+                value={rangeFrom}
+                onChange={(event) => setRangeFrom(event.target.value)}
+                className="h-8 rounded border border-v5-line bg-v5-surface px-2 text-[11px] font-normal text-v5-ink"
+              />
+            </label>
+            <label className="flex flex-col gap-0.5 text-[10px] font-semibold text-v5-muted">
+              Đến ngày
+              <input
+                type="date"
+                value={rangeTo}
+                onChange={(event) => setRangeTo(event.target.value)}
+                className="h-8 rounded border border-v5-line bg-v5-surface px-2 text-[11px] font-normal text-v5-ink"
+              />
+            </label>
+            <label className="inline-flex h-8 items-center gap-1.5 rounded border border-v5-line bg-v5-bg px-2 text-[11px] text-v5-ink">
+              <input
+                type="checkbox"
+                checked={rangeOnlyBlank}
+                onChange={(event) => setRangeOnlyBlank(event.target.checked)}
+              />
+              Chỉ điền ô trống
+            </label>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => fillRange(rangeFrom, rangeTo, brush === "ERASE" ? null : brush, rangeOnlyBlank)}
+              className="h-8 rounded bg-v5-accent px-3 text-[11px] font-semibold text-white disabled:opacity-50"
+            >
+              Áp dụng
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => {
+                setRangeFrom(`${year}-${String(month).padStart(2, "0")}-01`);
+                setRangeTo(`${year}-${String(month).padStart(2, "0")}-${days}`);
+              }}
+              className="h-8 rounded border border-v5-line bg-v5-surface px-2.5 text-[11px] font-semibold text-v5-ink disabled:opacity-50"
+            >
+              Cả tháng
+            </button>
+            <span className="text-[10px] text-v5-muted">
+              Đang áp dụng: <strong className="text-v5-ink">{brush === "ERASE" ? "Tẩy" : brush}</strong>
+            </span>
           </div>
         )}
 
@@ -579,8 +761,14 @@ export default function AttendancePage() {
                         <button
                           type="button"
                           disabled={!canEdit || bulkBusy}
-                          onClick={() => bulk("mark_all", headerDate)}
-                          title={canEdit ? `Điền X cả cột ngày ${day}/${month}` : `${day}/${month}`}
+                          onClick={() =>
+                            fillRange(headerDate, headerDate, brush === "ERASE" ? null : brush, true)
+                          }
+                          title={
+                            canEdit
+                              ? `Điền ${brush === "ERASE" ? "tẩy" : brush} cho cả cột ngày ${day}/${month} (chỉ ô trống)`
+                              : `${day}/${month}`
+                          }
                           className="w-full rounded text-[9px] leading-tight disabled:cursor-default enabled:hover:bg-v5-accent-soft enabled:hover:text-v5-accent"
                         >
                           <span className="block">{label}</span>
@@ -614,21 +802,29 @@ export default function AttendancePage() {
                       </td>
                       {dayNumbers.map((day) => {
                         const date = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-                        const entry = entryMap.get(`${person.id}|${date}`);
+                        const key = `${person.id}|${date}`;
+                        const entry = viewMap.get(key);
                         const symbol = entry?.symbol || "";
                         if (symbol === "X") total += 1;
                         if (symbol === "1/2") total += 0.5;
                         const label = dayLabel(year, month, day);
                         const weekend = label === "CN" || label === "T7";
-                        const key = `${person.id}|${date}`;
                         return (
                           <td key={day} className={`p-0.5 text-center ${weekend ? "bg-v5-gold-soft/25" : ""}`}>
                             <button
                               type="button"
-                              disabled={!canEdit || savingCell === key}
-                              onClick={() => mark(person.id, date, symbol)}
+                              disabled={!canEdit}
+                              onPointerDown={(event) => {
+                                if (!canEdit) return;
+                                event.preventDefault();
+                                paintingRef.current = true;
+                                applyBrush(person.id, date);
+                              }}
+                              onPointerEnter={() => {
+                                if (paintingRef.current) applyBrush(person.id, date);
+                              }}
                               title={entry ? `${SYMBOL_LABEL[symbol] || symbol}${entry.note ? ` · ${entry.note}` : ""}` : "Chưa chấm công"}
-                              className={`h-7 w-8 rounded border text-[10px] font-semibold transition-fast ${
+                              className={`h-7 w-8 select-none rounded border text-[10px] font-semibold transition-fast ${
                                 symbol
                                   ? symbol === "X"
                                     ? "border-v5-success/40 bg-v5-success-soft text-v5-success"
@@ -638,9 +834,9 @@ export default function AttendancePage() {
                                         ? "border-v5-accent/30 bg-v5-accent-soft text-v5-accent"
                                         : "border-v5-danger/30 bg-v5-danger-soft text-v5-danger"
                                   : "border-v5-line bg-v5-surface text-v5-muted hover:bg-v5-bg"
-                              } disabled:cursor-default`}
+                              } ${canEdit ? "cursor-crosshair" : "cursor-default"}`}
                             >
-                              {savingCell === key ? "…" : symbol || "·"}
+                              {symbol || "·"}
                             </button>
                           </td>
                         );
@@ -691,7 +887,7 @@ export default function AttendancePage() {
         <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-v5-accent" />
         <span>
           Người phụ trách trực chấm công hằng ngày. Cuối ngày lưu bàn giao cho người trực ngày mai; dữ liệu chấm công
-          được giữ theo tháng và xuất được Excel (CSV).
+          được giữ theo tháng và xuất được Excel (.xlsx) có định dạng.
         </span>
       </div>
     </div>
