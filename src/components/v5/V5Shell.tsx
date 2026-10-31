@@ -74,10 +74,8 @@ const NAV_SECTIONS: Array<{ label: string; items: NavItem[] }> = [
     { label: "Chấm công", href: "/attendance", icon: CalendarCheck2 },
       { label: "Nhật ký ca trực", href: "/routine", icon: BookOpenCheck },
       { label: "Nghỉ phép", href: "/leaves", icon: CalendarOff },
-      { label: "Cuộc họp", href: "/meetings", icon: Users },
       { label: "Báo cáo", href: "/reports", icon: FileText },
       { label: "Kết quả tháng", href: "/monthly-results", icon: PieChart },
-      { label: "Tài liệu", href: "/docs", icon: FileCog },
     ],
   },
   {
