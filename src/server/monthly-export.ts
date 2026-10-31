@@ -135,6 +135,34 @@ export async function buildMonthlyWorkbook(
     }
   }
 
+  // ---- Cấu hình in ấn: khổ A4, vừa chiều ngang, lặp dòng tiêu đề ----
+  const lastRow = Math.max(b1.rowCount, 1);
+  b1.pageSetup = {
+    ...b1.pageSetup,
+    paperSize: 9, // A4
+    orientation: "landscape",
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: 0,
+    printArea: `A1:N${lastRow}`,
+    printTitlesRow: `${Math.max(1, headRow - 3)}:${headRow}`,
+    margins: { left: 0.3, right: 0.3, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 },
+    horizontalCentered: true,
+  };
+  if (a01) {
+    a01.pageSetup = {
+      ...a01.pageSetup,
+      paperSize: 9, // A4
+      orientation: "portrait",
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 1,
+      printArea: "A1:D57",
+      margins: { left: 0.7, right: 0.5, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 },
+      horizontalCentered: true,
+    };
+  }
+
   wb.calcProperties.fullCalcOnLoad = true;
   const buf = await wb.xlsx.writeBuffer();
   return Buffer.from(buf);
