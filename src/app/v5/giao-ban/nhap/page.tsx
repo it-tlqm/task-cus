@@ -202,16 +202,23 @@ export default function V5EntryPage() {
 
       const next: Record<string, string> = {};
       const nextModes: Record<string, "INCREMENTAL" | "CUMULATIVE"> = {};
-      const eligibleKeys: string[] = [];
       for (const group of merged.groups) {
         for (const metric of group.metrics) {
           for (const value of metric.values) {
             const key = `${metric.id}|${value.classificationId}`;
-            next[key] = baseToInput(value.enteredValueBase ?? value.valueBase, metric);
-            nextModes[key] =
-              value.inputMode ||
-              (metric.inputMode === "CUMULATIVE" ? "CUMULATIVE" : "INCREMENTAL");
-            if (metric.valueKind === "FLOW" && value.canEdit) eligibleKeys.push(key);
+            if (metric.valueKind === "FLOW") {
+              const cumulativeBase =
+                value.valueBase == null
+                  ? null
+                  : metric.inputMode === "CUMULATIVE"
+                    ? value.valueBase
+                    : (value.openingBalanceBase ?? 0) + value.valueBase;
+              next[key] = baseToInput(cumulativeBase, metric);
+              nextModes[key] = "CUMULATIVE";
+            } else {
+              next[key] = baseToInput(value.enteredValueBase ?? value.valueBase, metric);
+              nextModes[key] = value.inputMode || "INCREMENTAL";
+            }
           }
         }
       }
@@ -219,11 +226,7 @@ export default function V5EntryPage() {
       setInitial(next);
       setModes(nextModes);
       setInitialModes(nextModes);
-      setGlobalMode(
-        eligibleKeys.length > 0 && eligibleKeys.every((key) => nextModes[key] === "CUMULATIVE")
-          ? "CUMULATIVE"
-          : "INCREMENTAL"
-      );
+      setGlobalMode("CUMULATIVE");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Không tải được số liệu");
     } finally {
