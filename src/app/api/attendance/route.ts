@@ -86,7 +86,17 @@ export async function GET(req: NextRequest) {
       }),
     ]);
 
-    const [entries, grades, handovers] = sheet
+    const adminAccounts = await prisma.account.findMany({
+      where: {
+        personId: { in: people.map((person) => person.id) },
+        roleGrants: { some: { role: { code: "SYSTEM_ADMIN" } } },
+      },
+      select: { personId: true },
+    });
+    const adminIds = new Set(adminAccounts.map((account) => account.personId));
+    const attendancePeople = people.filter((person) => !adminIds.has(person.id));
+
+    const [entries, grades, handovers, leaves] = sheet
       ? await Promise.all([
           prisma.attendanceEntry.findMany({
             where: { sheetId: sheet.id },
@@ -103,8 +113,18 @@ export async function GET(req: NextRequest) {
             },
             orderBy: { date: "asc" },
           }),
+          prisma.leaveRequest.findMany({
+            where: {
+              status: "APPROVED",
+              personId: { in: attendancePeople.map((person) => person.id) },
+              startDate: { lte: endOfMonth(year, month) },
+              endDate: { gte: startOfMonth(year, month) },
+            },
+            select: { personId: true, type: true, startDate: true, endDate: true, reason: true },
+            orderBy: { startDate: "asc" },
+          }),
         ])
-      : [[], [], []];
+      : [[], [], [], []];
 
     return NextResponse.json({
       success: true,
@@ -112,7 +132,7 @@ export async function GET(req: NextRequest) {
       month,
       year,
       sheet,
-      people: people.map((p) => ({
+      people: attendancePeople.map((p) => ({
         id: p.id,
         code: p.code,
         fullName: p.fullName,
@@ -121,6 +141,11 @@ export async function GET(req: NextRequest) {
       entries: entries.map((e) => ({ ...e, date: isoDate(e.date) })),
       grades,
       handovers: handovers.map((h) => ({ ...h, date: isoDate(h.date) })),
+      leaves: leaves.map((leave) => ({
+        ...leave,
+        startDate: isoDate(leave.startDate),
+        endDate: isoDate(leave.endDate),
+      })),
       canEdit: user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER",
     });
   } catch (error: any) {
@@ -154,6 +179,123 @@ export async function POST(req: NextRequest) {
       update: {},
       create: { unitId, month, year, createdById: user.personId },
     });
+
+    if (["mark_all", "copy_day", "apply_leaves", "clear_day"].includes(action)) {
+      const dateStr = String(body.date || "");
+      const date = new Date(`${dateStr}T00:00:00.000Z`);
+      if (Number.isNaN(date.getTime())) return jsonError("Ngày không hợp lệ", 400);
+
+      const peopleRows = await prisma.person.findMany({
+        where: scope.isRoot
+          ? { status: "ACTIVE" }
+          : { status: "ACTIVE", assignments: { some: { unitId: { in: scope.ids } } } },
+        select: { id: true },
+      });
+      const adminAccounts = await prisma.account.findMany({
+        where: {
+          personId: { in: peopleRows.map((person) => person.id) },
+          roleGrants: { some: { role: { code: "SYSTEM_ADMIN" } } },
+        },
+        select: { personId: true },
+      });
+      const adminIds = new Set(adminAccounts.map((account) => account.personId));
+      const personIds = peopleRows.map((person) => person.id).filter((id) => !adminIds.has(id));
+
+      if (action === "clear_day") {
+        const result = await prisma.attendanceEntry.deleteMany({
+          where: { sheetId: sheet.id, date, personId: { in: personIds } },
+        });
+        return NextResponse.json({ success: true, count: result.count });
+      }
+
+      if (action === "mark_all") {
+        const symbol = String(body.symbol || "X");
+        if (!SYMBOLS.has(symbol)) return jsonError("Ký hiệu chấm công không hợp lệ", 400);
+        const existing = await prisma.attendanceEntry.findMany({
+          where: { sheetId: sheet.id, date, personId: { in: personIds } },
+          select: { personId: true },
+        });
+        const existingIds = new Set(existing.map((entry) => entry.personId));
+        const targets = personIds.filter((personId) => !existingIds.has(personId));
+        if (targets.length) {
+          await prisma.attendanceEntry.createMany({
+            data: targets.map((personId) => ({
+              sheetId: sheet.id,
+              personId,
+              date,
+              symbol,
+              markedById: user.personId,
+            })),
+            skipDuplicates: true,
+          });
+        }
+        return NextResponse.json({ success: true, count: targets.length, skipped: existingIds.size });
+      }
+
+      if (action === "copy_day") {
+        const fromDate = new Date(date.getTime() - 86400000);
+        const [source, existing] = await Promise.all([
+          prisma.attendanceEntry.findMany({
+            where: { sheetId: sheet.id, date: fromDate, personId: { in: personIds } },
+            select: { personId: true, symbol: true, note: true },
+          }),
+          prisma.attendanceEntry.findMany({
+            where: { sheetId: sheet.id, date, personId: { in: personIds } },
+            select: { personId: true },
+          }),
+        ]);
+        const existingIds = new Set(existing.map((entry) => entry.personId));
+        const targets = source.filter((entry) => !existingIds.has(entry.personId));
+        if (targets.length) {
+          await prisma.attendanceEntry.createMany({
+            data: targets.map((entry) => ({
+              sheetId: sheet.id,
+              personId: entry.personId,
+              date,
+              symbol: entry.symbol,
+              note: entry.note,
+              markedById: user.personId,
+            })),
+            skipDuplicates: true,
+          });
+        }
+        return NextResponse.json({ success: true, count: targets.length, skipped: existingIds.size });
+      }
+
+      if (action === "apply_leaves") {
+        const leaves = await prisma.leaveRequest.findMany({
+          where: {
+            status: "APPROVED",
+            personId: { in: personIds },
+            startDate: { lte: date },
+            endDate: { gte: date },
+          },
+          select: { personId: true, type: true },
+        });
+        const symbolByType: Record<string, string> = {
+          NGHI_PHEP: "P",
+          NGHI_BU: "P",
+          CONG_TAC: "CT",
+          NGHI_CUOI_TUAN: "OFF",
+        };
+        await prisma.$transaction(
+          leaves.map((leave) =>
+            prisma.attendanceEntry.upsert({
+              where: { sheetId_personId_date: { sheetId: sheet.id, personId: leave.personId, date } },
+              update: { symbol: symbolByType[leave.type] || "P", markedById: user.personId },
+              create: {
+                sheetId: sheet.id,
+                personId: leave.personId,
+                date,
+                symbol: symbolByType[leave.type] || "P",
+                markedById: user.personId,
+              },
+            }),
+          ),
+        );
+        return NextResponse.json({ success: true, count: leaves.length });
+      }
+    }
 
     if (action === "mark") {
       const personId = String(body.personId || "");

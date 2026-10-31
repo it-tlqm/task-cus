@@ -44,6 +44,14 @@ interface AttendanceHandover {
   note?: string | null;
 }
 
+interface AttendanceLeave {
+  personId: string;
+  type: string;
+  startDate: string;
+  endDate: string;
+  reason?: string | null;
+}
+
 interface AttendanceData {
   unit: { id: string; name: string; code?: string };
   month: number;
@@ -53,6 +61,7 @@ interface AttendanceData {
   entries: AttendanceEntry[];
   grades: AttendanceGrade[];
   handovers: AttendanceHandover[];
+  leaves?: AttendanceLeave[];
   canEdit: boolean;
 }
 
@@ -64,6 +73,13 @@ const SYMBOL_LABEL: Record<string, string> = {
   KP: "Không phép",
   CT: "Công tác",
   OFF: "Nghỉ",
+};
+
+const LEAVE_LABEL: Record<string, string> = {
+  NGHI_PHEP: "Nghỉ phép",
+  NGHI_BU: "Nghỉ bù",
+  CONG_TAC: "Công tác",
+  NGHI_CUOI_TUAN: "Nghỉ cuối tuần",
 };
 
 function isoDate(date: Date) {
@@ -93,12 +109,14 @@ export default function AttendancePage() {
   const [handoverTo, setHandoverTo] = useState("");
   const [handoverNote, setHandoverNote] = useState("");
   const [handoverBusy, setHandoverBusy] = useState(false);
+  const [quickDate, setQuickDate] = useState(() => isoDate(now));
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const canEdit = !!data?.canEdit;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (showLoading = true) => {
     if (!user) return;
-    setLoading(true);
+    if (showLoading) setLoading(true);
     try {
       const params = new URLSearchParams({
         month: String(month),
@@ -149,6 +167,17 @@ export default function AttendancePage() {
     return map;
   }, [data]);
 
+  const people = useMemo(() => {
+    const list = [...(data?.people || [])];
+    const isMe = (person: AttendancePerson) => person.id === user?.personId;
+    const isLeader = (person: AttendancePerson) => /lãnh đạo|trưởng|phó/i.test(person.positionTitle || "");
+    return list.sort((a, b) => {
+      if (isLeader(a) !== isLeader(b)) return isLeader(a) ? -1 : 1;
+      if (isMe(a) !== isMe(b)) return isMe(a) ? -1 : 1;
+      return a.fullName.localeCompare(b.fullName, "vi");
+    });
+  }, [data?.people, user?.personId]);
+
   const today = isoDate(now);
   const tomorrowDate = new Date(now);
   tomorrowDate.setDate(tomorrowDate.getDate() + 1);
@@ -157,11 +186,11 @@ export default function AttendancePage() {
   const tomorrowHandover = data?.handovers.find((h) => h.date === tomorrow);
 
   useEffect(() => {
-    if (!data?.people.length) return;
-    setHandoverFrom(todayHandover?.fromPersonId || data.people[0]?.id || "");
-    setHandoverTo(tomorrowHandover?.toPersonId || data.people[1]?.id || data.people[0]?.id || "");
+    if (!people.length) return;
+    setHandoverFrom(todayHandover?.fromPersonId || people[0]?.id || "");
+    setHandoverTo(tomorrowHandover?.toPersonId || people[1]?.id || people[0]?.id || "");
     setHandoverNote(todayHandover?.note || "");
-  }, [data?.people, todayHandover?.fromPersonId, todayHandover?.note, tomorrowHandover?.toPersonId]);
+  }, [people, todayHandover?.fromPersonId, todayHandover?.note, tomorrowHandover?.toPersonId]);
 
   const mark = async (personId: string, date: string, current: string) => {
     if (!canEdit || !data) return;
@@ -185,7 +214,7 @@ export default function AttendancePage() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || "Không lưu được chấm công");
-      await load();
+      await load(false);
     } catch (err: any) {
       toast.error(err.message || "Không lưu được chấm công");
     } finally {
@@ -211,7 +240,7 @@ export default function AttendancePage() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || "Không lưu được xếp loại");
-      await load();
+      await load(false);
     } catch (err: any) {
       toast.error(err.message || "Không lưu được xếp loại");
     }
@@ -242,7 +271,7 @@ export default function AttendancePage() {
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || "Không lưu được bàn giao");
       toast.success("Đã lưu bàn giao người trực");
-      await load();
+      await load(false);
     } catch (err: any) {
       toast.error(err.message || "Không lưu được bàn giao");
     } finally {
@@ -250,32 +279,51 @@ export default function AttendancePage() {
     }
   };
 
-  const exportCsv = () => {
-    if (!data) return;
-    const days = daysInMonth(year, month);
-    const header = ["STT", "Họ và tên", ...Array.from({ length: days }, (_, i) => `${i + 1} (${dayLabel(year, month, i + 1)})`), "TS ngày công", "Xếp loại", "Lý do"];
-    const rows = data.people.map((person, index) => {
-      let total = 0;
-      const cells = Array.from({ length: days }, (_, i) => {
-        const date = `${year}-${String(month).padStart(2, "0")}-${String(i + 1).padStart(2, "0")}`;
-        const symbol = entryMap.get(`${person.id}|${date}`)?.symbol || "";
-        if (symbol === "X") total += 1;
-        if (symbol === "1/2") total += 0.5;
-        return symbol;
+  const bulk = async (
+    action: "mark_all" | "copy_day" | "apply_leaves" | "clear_day",
+    dateOverride?: string,
+  ) => {
+    if (!data || bulkBusy) return;
+    const targetDate = dateOverride || quickDate;
+    setBulkBusy(true);
+    try {
+      const res = await fetch("/api/attendance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          unitId: data.unit.id,
+          month,
+          year,
+          date: targetDate,
+          symbol: "X",
+        }),
       });
-      const grade = gradeMap.get(person.id);
-      return [index + 1, person.fullName, ...cells, total, grade?.grade || "", grade?.reason || ""];
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Không thực hiện được thao tác nhanh");
+      const messages: Record<string, string> = {
+        mark_all: `Đã điền X cho ${json.count || 0} người${json.skipped ? `, giữ ${json.skipped} ô đã chấm` : ""}`,
+        copy_day: `Đã sao chép ${json.count || 0} dòng từ hôm trước${json.skipped ? `, giữ ${json.skipped} ô đã chấm` : ""}`,
+        apply_leaves: `Đã điền phép/công tác cho ${json.count || 0} người`,
+        clear_day: `Đã xóa ${json.count || 0} dòng của ngày ${targetDate}`,
+      };
+      toast.success(messages[action] || "Đã cập nhật");
+      await load(false);
+    } catch (err: any) {
+      toast.error(err.message || "Không thực hiện được thao tác nhanh");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const exportExcel = () => {
+    if (!data) return;
+    const params = new URLSearchParams({
+      month: String(month),
+      year: String(year),
+      unitId: data.unit.id,
     });
-    const csv = [header, ...rows]
-      .map((row) => row.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(","))
-      .join("\r\n");
-    const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `cham-cong-${month}-${year}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    window.location.href = `/api/attendance/export?${params.toString()}`;
   };
 
   const days = daysInMonth(year, month);
@@ -294,10 +342,10 @@ export default function AttendancePage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={exportCsv}
+            onClick={exportExcel}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-v5-line bg-v5-surface px-3 text-[12px] font-semibold text-v5-ink hover:bg-v5-bg"
           >
-            <Download className="h-4 w-4" /> Xuất Excel (CSV)
+            <Download className="h-4 w-4" /> Xuất Excel (.xlsx)
           </button>
         </div>
       </div>
@@ -354,7 +402,7 @@ export default function AttendancePage() {
             <Handshake className="h-4 w-4 text-v5-accent" /> Bàn giao người trực
           </h2>
           <span className="text-[11px] text-v5-muted">
-            Hôm nay: {today} {todayHandover ? `· ${data?.people.find((p) => p.id === todayHandover.fromPersonId)?.fullName || ""} → ${data?.people.find((p) => p.id === todayHandover.toPersonId)?.fullName || ""}` : "· chưa bàn giao"}
+            Hôm nay: {today} {todayHandover ? `· ${people.find((p) => p.id === todayHandover.fromPersonId)?.fullName || ""} → ${people.find((p) => p.id === todayHandover.toPersonId)?.fullName || ""}` : "· chưa bàn giao"}
           </span>
         </div>
         <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-4">
@@ -366,7 +414,7 @@ export default function AttendancePage() {
               disabled={!canEdit}
               className="h-9 rounded-lg border border-v5-line bg-v5-surface px-2 text-[12px] font-normal text-v5-ink"
             >
-              {data?.people.map((p) => <option key={p.id} value={p.id}>{p.fullName}</option>)}
+              {people.map((p) => <option key={p.id} value={p.id}>{p.fullName}</option>)}
             </select>
           </label>
           <label className="flex flex-col gap-1 text-[11px] font-semibold text-v5-muted">
@@ -377,7 +425,7 @@ export default function AttendancePage() {
               disabled={!canEdit}
               className="h-9 rounded-lg border border-v5-line bg-v5-surface px-2 text-[12px] font-normal text-v5-ink"
             >
-              {data?.people.map((p) => <option key={p.id} value={p.id}>{p.fullName}</option>)}
+              {people.map((p) => <option key={p.id} value={p.id}>{p.fullName}</option>)}
             </select>
           </label>
           <label className="flex flex-col gap-1 text-[11px] font-semibold text-v5-muted md:col-span-2">
@@ -421,11 +469,93 @@ export default function AttendancePage() {
           </div>
         </div>
 
+        {canEdit && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-v5-line bg-v5-bg/60 px-3 py-2">
+            <span className="text-[11px] font-semibold text-v5-ink">Thao tác nhanh</span>
+            <input
+              type="date"
+              value={quickDate}
+              max={today}
+              onChange={(event) => setQuickDate(event.target.value)}
+              className="h-8 rounded border border-v5-line bg-v5-surface px-2 text-[11px] text-v5-ink"
+            />
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => bulk("mark_all")}
+              className="h-8 rounded border border-v5-success/40 bg-v5-success-soft px-2.5 text-[11px] font-semibold text-v5-success disabled:opacity-50"
+            >
+              Điền X tất cả
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => bulk("copy_day")}
+              className="h-8 rounded border border-v5-line bg-v5-surface px-2.5 text-[11px] font-semibold text-v5-ink disabled:opacity-50"
+            >
+              Sao chép hôm trước
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => bulk("apply_leaves")}
+              className="h-8 rounded border border-v5-accent/30 bg-v5-accent-soft px-2.5 text-[11px] font-semibold text-v5-accent disabled:opacity-50"
+            >
+              Điền phép theo đơn
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => bulk("clear_day")}
+              className="h-8 rounded border border-v5-danger/30 bg-v5-danger-soft px-2.5 text-[11px] font-semibold text-v5-danger disabled:opacity-50"
+            >
+              Xóa ngày
+            </button>
+            {bulkBusy && <Loader2 className="h-3.5 w-3.5 animate-spin text-v5-muted" />}
+          </div>
+        )}
+
+        {!!data?.leaves?.length && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-v5-line bg-v5-accent-soft/40 px-3 py-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-v5-ink">
+              <Info className="h-3.5 w-3.5 text-v5-accent" />
+              Đơn nghỉ phép đã duyệt ({data.leaves.length})
+            </span>
+            <div className="flex flex-wrap gap-1">
+              {data.leaves.map((leave, index) => {
+                const person = people.find((p) => p.id === leave.personId);
+                const start = leave.startDate.slice(8);
+                const end = leave.endDate.slice(8);
+                const monthPart = leave.endDate.slice(5, 7);
+                return (
+                  <span
+                    key={`${leave.personId}-${leave.startDate}-${index}`}
+                    className="rounded border border-v5-line bg-v5-surface px-1.5 py-0.5 text-[10px] text-v5-ink"
+                  >
+                    <strong className="font-semibold">{person?.fullName || "?"}</strong>{" "}
+                    {LEAVE_LABEL[leave.type] || leave.type} · {start}–{end}/{monthPart}
+                  </span>
+                );
+              })}
+            </div>
+            {canEdit && (
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => bulk("apply_leaves")}
+                className="ml-auto h-7 rounded border border-v5-accent/30 bg-v5-surface px-2 text-[10px] font-semibold text-v5-accent disabled:opacity-50"
+              >
+                Điền cho ngày đang chọn
+              </button>
+            )}
+          </div>
+        )}
+
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-16 text-[12px] text-v5-muted">
             <Loader2 className="h-4 w-4 animate-spin" /> Đang tải bảng chấm công...
           </div>
-        ) : !data?.people.length ? (
+        ) : !people.length ? (
           <div className="py-16 text-center text-[12px] text-v5-muted">
             <Info className="mx-auto mb-2 h-5 w-5" />
             Đơn vị chưa có cán bộ đang hoạt động.
@@ -440,13 +570,22 @@ export default function AttendancePage() {
                   {dayNumbers.map((day) => {
                     const label = dayLabel(year, month, day);
                     const weekend = label === "CN" || label === "T7";
+                    const headerDate = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
                     return (
                       <th
                         key={day}
                         className={`w-9 px-0.5 py-1 text-center ${weekend ? "bg-v5-gold-soft/70 text-v5-gold-ink" : ""}`}
                       >
-                        <div className="text-[9px]">{label}</div>
-                        <div className="text-[10px]">{day}</div>
+                        <button
+                          type="button"
+                          disabled={!canEdit || bulkBusy}
+                          onClick={() => bulk("mark_all", headerDate)}
+                          title={canEdit ? `Điền X cả cột ngày ${day}/${month}` : `${day}/${month}`}
+                          className="w-full rounded text-[9px] leading-tight disabled:cursor-default enabled:hover:bg-v5-accent-soft enabled:hover:text-v5-accent"
+                        >
+                          <span className="block">{label}</span>
+                          <span className="block text-[10px]">{day}</span>
+                        </button>
                       </th>
                     );
                   })}
@@ -456,14 +595,21 @@ export default function AttendancePage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-v5-line">
-                {data.people.map((person, index) => {
+                {people.map((person, index) => {
                   const grade = gradeMap.get(person.id);
                   let total = 0;
                   return (
                     <tr key={person.id} className="hover:bg-v5-bg/60">
                       <td className="sticky left-0 z-10 bg-v5-surface px-2 py-1.5 text-center text-[11px] text-v5-muted">{index + 1}</td>
                       <td className="sticky left-10 z-10 bg-v5-surface px-2 py-1.5">
-                        <div className="text-[12px] font-semibold text-v5-ink">{person.fullName}</div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[12px] font-semibold text-v5-ink">{person.fullName}</span>
+                          {person.id === user?.personId && (
+                            <span className="rounded bg-v5-accent-soft px-1.5 py-0.5 text-[9px] font-semibold text-v5-accent">
+                              Bạn
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[10px] text-v5-muted">{person.code}{person.positionTitle ? ` · ${person.positionTitle}` : ""}</div>
                       </td>
                       {dayNumbers.map((day) => {
