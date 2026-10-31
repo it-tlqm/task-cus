@@ -80,8 +80,10 @@ function dayLabel(year: number, month: number, day: number) {
 }
 
 export default function AttendancePage() {
-  const { user, canApprove, loading: userLoading } = usePermissions();
+  const { user, isUnitLeader, loading: userLoading } = usePermissions();
   const now = new Date();
+  const [unitId, setUnitId] = useState("");
+  const [units, setUnits] = useState<Array<{ id: string; name: string; code?: string }>>([]);
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year, setYear] = useState(now.getFullYear());
   const [data, setData] = useState<AttendanceData | null>(null);
@@ -101,7 +103,7 @@ export default function AttendancePage() {
       const params = new URLSearchParams({
         month: String(month),
         year: String(year),
-        ...(user.unitId ? { unitId: user.unitId } : {}),
+        ...((unitId || user.unitId) ? { unitId: unitId || user.unitId } : {}),
       });
       const res = await fetch(`/api/attendance?${params.toString()}`, { cache: "no-store" });
       const json = await res.json().catch(() => ({}));
@@ -112,7 +114,19 @@ export default function AttendancePage() {
     } finally {
       setLoading(false);
     }
-  }, [month, year, user]);
+  }, [month, year, user, unitId]);
+
+  useEffect(() => {
+    if (user?.unitId) setUnitId((current) => current || user.unitId!);
+  }, [user?.unitId]);
+
+  useEffect(() => {
+    if (!isUnitLeader) return;
+    fetch("/api/org-units/tree", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => setUnits(json?.flatList || []))
+      .catch(() => {});
+  }, [isUnitLeader]);
 
   useEffect(() => {
     if (!userLoading) load();
@@ -285,7 +299,22 @@ export default function AttendancePage() {
 
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-v5-line bg-v5-surface p-3">
         <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-v5-ink">
-          <CalendarDays className="h-4 w-4 text-v5-accent" /> {data?.unit.name || user?.unitName || "Đơn vị"}
+          <CalendarDays className="h-4 w-4 text-v5-accent" />
+          {isUnitLeader && units.length > 0 ? (
+            <select
+              value={unitId}
+              onChange={(event) => setUnitId(event.target.value)}
+              className="h-8 max-w-[320px] rounded border border-v5-line bg-v5-surface px-2 text-[12px] font-semibold text-v5-ink"
+            >
+              {units.map((unit) => (
+                <option key={unit.id} value={unit.id}>
+                  {unit.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            data?.unit.name || user?.unitName || "Đơn vị"
+          )}
         </span>
         <div className="ml-auto flex items-center gap-1">
           <button
