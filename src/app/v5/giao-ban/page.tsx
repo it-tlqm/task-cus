@@ -4,170 +4,117 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Banknote,
+  CalendarDays,
+  ChevronLeft,
   ChevronRight,
-  DollarSign,
+  ClipboardList,
   FileBarChart2,
   FileDown,
+  FileSearch,
+  Layers,
   Loader2,
   Plus,
   RefreshCw,
   Settings2,
-  Truck,
+  ShieldAlert,
+  Ship,
 } from "lucide-react";
-import { getIsoWeekFromDate, getVnDateParts } from "@/lib/period-helper";
+import { getIsoWeekBounds, getIsoWeekFromDate, getVnDateParts } from "@/lib/period-helper";
 import { usePermissions } from "@/hooks/usePermissions";
 import { Badge } from "@/components/v5/ui/badge";
 import { Button } from "@/components/v5/ui/button";
 import { Card } from "@/components/v5/ui/card";
-import { RevenueSummaryTable } from "@/components/v5/RevenueSummaryTable";
-import { MetricsSummaryTable } from "@/components/v5/MetricsSummaryTable";
-import { RevenueCharts } from "@/components/v5/RevenueCharts";
-import { GroupMetricCards } from "@/components/v5/GroupMetricCards";
-import { fmtMetricCompact } from "@/lib/metric-format";
+import { GiaoBanNarrativePanel } from "@/components/v5/GiaoBanNarrativePanel";
+import {
+  KimNgachDashboard,
+  KsblDashboard,
+  KtstqDashboard,
+  OtherDashboard,
+  OverviewDashboard,
+  ThueDashboard,
+  TongHopBaoCao,
+  type SummaryData,
+  type SummaryGroup,
+} from "@/components/v5/giao-ban/dashboards";
 
-type PeriodKey = "week" | "month" | "quarter" | "year";
+type TabKey = "hop" | "thue" | "kim-ngach" | "ksbl" | "khac" | "ktstq" | "tong-hop";
 
-const PERIODS: Array<{ key: PeriodKey; label: string }> = [
-  { key: "week", label: "Tuần" },
-  { key: "month", label: "Tháng" },
-  { key: "quarter", label: "Quý" },
-  { key: "year", label: "Năm" },
+const TABS: Array<{ key: TabKey; label: string; icon: React.ElementType }> = [
+  { key: "hop", label: "Họp giao ban", icon: ClipboardList },
+  { key: "thue", label: "Thu NSNN", icon: Banknote },
+  { key: "kim-ngach", label: "Kim ngạch XNK", icon: Ship },
+  { key: "ksbl", label: "Kiểm soát CBL", icon: ShieldAlert },
+  { key: "khac", label: "Nghiệp vụ khác", icon: Layers },
+  { key: "ktstq", label: "Kiểm tra STQ", icon: FileSearch },
+  { key: "tong-hop", label: "Tổng hợp báo cáo", icon: FileBarChart2 },
 ];
-
-interface Summary {
-  groups: Array<{
-    id: string;
-    code?: string;
-    name: string;
-    metrics: Array<{
-      id: string;
-      code: string;
-      name: string;
-      unitLabel?: string;
-      displayScale?: number;
-      decimals?: number;
-      cols: Record<string, number | null>;
-      classCols?: Array<{ classificationId: string; label: string; cols: Record<string, number | null> }>;
-      latestDate?: string | null;
-      status?: { monthState?: string };
-    }>;
-  }>;
-  comparison?: { rows?: any[] };
-  range?: {
-    week?: { label?: string };
-    month?: { label?: string };
-    quarter?: { label?: string };
-    year?: { label?: string };
-  };
-}
-
-function fmtUsdCompact(value: number | null | undefined): string {
-  if (value === null || value === undefined) return "—";
-  const abs = Math.abs(value);
-  if (abs >= 1_000_000_000)
-    return `${(value / 1_000_000_000).toLocaleString("vi-VN", { maximumFractionDigits: 2 })} tỷ USD`;
-  if (abs >= 1_000_000)
-    return `${(value / 1_000_000).toLocaleString("vi-VN", { maximumFractionDigits: 2 })} triệu USD`;
-  if (abs >= 1_000)
-    return `${(value / 1_000).toLocaleString("vi-VN", { maximumFractionDigits: 2 })} nghìn USD`;
-  return `${value.toLocaleString("vi-VN", { maximumFractionDigits: 2 })} USD`;
-}
 
 export default function V5GiaoBanPage() {
   const { user, can } = usePermissions();
   const now = useMemo(() => new Date(), []);
-  const vn = getVnDateParts(now);
-  const iso = getIsoWeekFromDate(now);
-  const quarter = Math.floor(vn.month / 3) + 1;
-  const [period, setPeriod] = useState<PeriodKey>("month");
-  const [tab, setTab] = useState<"dashboard" | "tonghop" | "chitiet" | "sohieu">("dashboard");
-  const [domain, setDomain] = useState<"ALL" | "THUE" | "KIM_NGACH" | "KSBL" | "QLRR" | "TONG_HOP">("ALL");
-  const [summary, setSummary] = useState<Summary | null>(null);
+  const currentIso = useMemo(() => getIsoWeekFromDate(now), [now]);
+
+  const [tab, setTab] = useState<TabKey>("hop");
+  const [year, setYear] = useState(currentIso.year);
+  const [week, setWeek] = useState(currentIso.weekNumber);
+  const [summary, setSummary] = useState<SummaryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function load(showSpinner = true) {
-    if (showSpinner) setLoading(true);
-    setRefreshing(true);
-    setError(null);
-    try {
-      const params = new URLSearchParams({
-        year: String(vn.year),
-        week: String(iso.weekNumber),
-        month: String(vn.month),
-        quarter: String(quarter),
-        comparison: "1",
-      });
-      const res = await fetch(`/api/metrics/summary?${params.toString()}`, { cache: "no-store" });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) throw new Error(json.error || "Không tải được số liệu giao ban");
-      setSummary(json);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Không tải được số liệu giao ban");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }
+  const bounds = useMemo(() => getIsoWeekBounds(year, week), [year, week]);
+  const weekVn = useMemo(() => getVnDateParts(bounds.startAt), [bounds]);
+  const month = weekVn.month;
+  const quarter = Math.ceil(month / 3);
+
+  const load = useMemo(
+    () =>
+      async (showSpinner = true) => {
+        if (showSpinner) setLoading(true);
+        setRefreshing(true);
+        setError(null);
+        try {
+          const params = new URLSearchParams({
+            year: String(year),
+            week: String(week),
+            month: String(month),
+            quarter: String(quarter),
+            comparison: "1",
+          });
+          const res = await fetch(`/api/metrics/summary?${params.toString()}`, { cache: "no-store" });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok || !json.success) throw new Error(json.error || "Không tải được số liệu giao ban");
+          setSummary(json);
+        } catch (e) {
+          setError(e instanceof Error ? e.message : "Không tải được số liệu giao ban");
+        } finally {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      },
+    [year, week, month, quarter],
+  );
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [load]);
 
-  const metrics = useMemo(
-    () => (summary?.groups || []).flatMap((group) => group.metrics),
-    [summary]
+  const groups: SummaryGroup[] = summary?.groups || [];
+  const allMetrics = useMemo(() => groups.flatMap((group) => group.metrics || []), [groups]);
+  const entered = useMemo(
+    () => allMetrics.filter((metric) => metric.cols.week !== null && metric.cols.week !== undefined).length,
+    [allMetrics],
   );
-  const taxMetric = metrics.find((metric) => metric.code === "THU_NSNN");
-  const keyCards = useMemo(() => {
-    const byCode = new Map(metrics.map((metric) => [metric.code, metric]));
-    return [
-      {
-        code: "THU_NSNN",
-        label: "Thu NSNN",
-        icon: Banknote,
-        metric: byCode.get("THU_NSNN") || null,
-      },
-      {
-        code: "OTO_XE",
-        label: "Ô tô / xe",
-        icon: Truck,
-        metric: byCode.get("OTO_XE") || byCode.get("OTO_XE_PS") || null,
-      },
-      {
-        code: "TRI_GIA_USD",
-        label: "Trị giá USD",
-        icon: DollarSign,
-        metric: byCode.get("TRI_GIA_USD") || byCode.get("XNK_USD") || null,
-      },
-    ];
-  }, [metrics]);
 
-  const domainGroups = useMemo(() => {
-    const groups = summary?.groups || [];
-    if (domain === "ALL") return groups;
-    const codes = domain === "QLRR" ? ["QLRR", "THAM_VAN"] : [domain];
-    return groups.filter((group) => group.code && codes.includes(group.code));
-  }, [summary, domain]);
+  const shiftWeek = (delta: number) => {
+    const target = new Date(bounds.startAt.getTime() + delta * 7 * 24 * 60 * 60 * 1000);
+    const info = getIsoWeekFromDate(target);
+    setYear(info.year);
+    setWeek(info.weekNumber);
+  };
 
-  const periodLabel =
-    period === "week"
-      ? summary?.range?.week?.label || `Tuần ${iso.weekNumber}/${vn.year}`
-      : period === "quarter"
-        ? summary?.range?.quarter?.label || `Quý ${quarter}/${vn.year}`
-        : period === "year"
-          ? summary?.range?.year?.label || `Năm ${vn.year}`
-          : summary?.range?.month?.label || `Tháng ${vn.month}/${vn.year}`;
-  const periodKey =
-    period === "week"
-      ? `${iso.year}-W${String(iso.weekNumber).padStart(2, "0")}`
-      : period === "month"
-        ? `${vn.year}-${String(vn.month).padStart(2, "0")}`
-        : period === "quarter"
-          ? `${vn.year}-Q${quarter}`
-          : String(vn.year);
+  const periodKey = `${year}-W${String(week).padStart(2, "0")}`;
+  const periodLabel = `Tuần ${week}/${year}`;
 
   if (loading) {
     return (
@@ -200,11 +147,11 @@ export default function V5GiaoBanPage() {
       <header className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight text-v5-ink">Giao ban</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-v5-ink">Giao ban tuần</h1>
             <Badge variant="outline">Dữ liệu thật</Badge>
           </div>
           <p className="mt-1 text-sm text-v5-muted">
-            {user?.unitName || "Hải quan cửa khẩu Quốc tế Tà Lùng"} · {periodLabel} · dữ liệu trực tiếp
+            {user?.unitName || "Hải quan cửa khẩu Quốc tế Tà Lùng"} · {bounds.displayRange}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -231,184 +178,114 @@ export default function V5GiaoBanPage() {
         </div>
       </header>
 
-      <div className="grid gap-3 md:grid-cols-3">
-        {keyCards.map((card) => {
-          const metric = card.metric;
-          const current = metric ? metric.cols[period] : null;
-          const year = metric ? metric.cols.year : null;
-          const Icon = card.icon;
-          return (
-            <Card key={card.code} className="p-4">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-v5-muted">
-                    {card.label}
-                  </p>
-                  <p className="mt-1 text-2xl font-bold tabular-nums text-v5-ink">
-                    {card.code === "TRI_GIA_USD"
-                      ? fmtUsdCompact(current)
-                      : current === null || current === undefined
-                        ? "—"
-                        : fmtMetricCompact(current, { displayScale: metric?.displayScale || 1, decimals: metric?.decimals ?? 0, unitLabel: metric?.unitLabel }, { withUnit: true })}
-                  </p>
-                </div>
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-v5-accent-soft text-v5-accent">
-                  <Icon className="h-[18px] w-[18px]" />
-                </span>
-              </div>
-              <p className="mt-1 text-[11px] text-v5-muted">
-                Lũy kế năm:{" "}
-                <span className="font-semibold text-v5-ink">
-                  {card.code === "TRI_GIA_USD"
-                    ? fmtUsdCompact(year)
-                    : year === null || year === undefined
-                      ? "—"
-                      : fmtMetricCompact(year, { displayScale: metric?.displayScale || 1, decimals: metric?.decimals ?? 0, unitLabel: metric?.unitLabel }, { withUnit: true })}
-                </span>
-              </p>
-            </Card>
-          );
-        })}
-      </div>
+      <Card className="flex flex-wrap items-center gap-2 px-3 py-2">
+        <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-v5-muted">
+          <CalendarDays className="h-3.5 w-3.5 text-v5-accent" /> Chọn tuần
+        </span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => shiftWeek(-1)}
+            className="flex h-7 w-7 items-center justify-center rounded border border-v5-line bg-v5-surface text-v5-muted hover:text-v5-ink"
+            aria-label="Tuần trước"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+          <select
+            value={week}
+            onChange={(event) => setWeek(Number(event.target.value))}
+            className="h-7 rounded border border-v5-line bg-v5-surface px-2 text-[11px] font-semibold text-v5-ink"
+          >
+            {Array.from({ length: 53 }, (_, index) => index + 1).map((value) => (
+              <option key={value} value={value}>
+                Tuần {value} - {year}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => shiftWeek(1)}
+            className="flex h-7 w-7 items-center justify-center rounded border border-v5-line bg-v5-surface text-v5-muted hover:text-v5-ink"
+            aria-label="Tuần sau"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+          <select
+            value={year}
+            onChange={(event) => setYear(Number(event.target.value))}
+            className="h-7 rounded border border-v5-line bg-v5-surface px-2 text-[11px] font-semibold text-v5-ink"
+          >
+            {[currentIso.year - 1, currentIso.year, currentIso.year + 1].map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => {
+              setYear(currentIso.year);
+              setWeek(currentIso.weekNumber);
+            }}
+            className="h-7 rounded border border-v5-line bg-v5-bg px-2 text-[10px] font-semibold text-v5-ink"
+          >
+            Tuần này
+          </button>
+        </div>
+        <span className="text-[11px] text-v5-muted">{bounds.displayRange}</span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1 rounded-full border border-v5-line bg-v5-bg px-2 py-0.5 text-[10px] font-semibold text-v5-ink">
+            <span className="h-1.5 w-1.5 rounded-full bg-v5-success" />
+            {entered}/{allMetrics.length} chỉ tiêu đã nhập
+          </span>
+          <Link
+            href="/giao-ban/bao-cao"
+            className="text-[11px] font-semibold text-v5-accent hover:underline"
+          >
+            Chi tiết kết quả tuần
+          </Link>
+        </div>
+      </Card>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-v5-line">
-        <nav className="flex gap-5">
-          {[
-            { key: "dashboard" as const, label: "Dashboard" },
-            { key: "tonghop" as const, label: "Tổng hợp" },
-            { key: "chitiet" as const, label: "Theo chỉ tiêu" },
-            { key: "sohieu" as const, label: "So sánh" },
-          ].map((item) => (
+      <nav className="flex gap-1 overflow-x-auto border-b border-v5-line">
+        {TABS.map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.key;
+          return (
             <button
               key={item.key}
               type="button"
               onClick={() => setTab(item.key)}
-              className={`border-b-2 pb-2 text-[12px] font-medium transition-colors ${
-                tab === item.key
+              className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-[12px] font-medium transition-colors ${
+                active
                   ? "border-v5-accent text-v5-ink"
                   : "border-transparent text-v5-muted hover:text-v5-ink"
               }`}
             >
+              <Icon className={`h-3.5 w-3.5 ${active ? "text-v5-accent" : "text-v5-muted"}`} />
               {item.label}
             </button>
-          ))}
-        </nav>
-        <div className="flex items-center gap-2 pb-2">
-          <div className="flex rounded-md border border-v5-line bg-v5-surface p-0.5">
-            {PERIODS.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => setPeriod(item.key)}
-                className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                  period === item.key ? "bg-v5-accent text-white" : "text-v5-muted hover:text-v5-ink"
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
+          );
+        })}
+      </nav>
+
+      {tab === "hop" && (
+        <div className="space-y-3">
+          <OverviewDashboard groups={groups} comparison={summary?.comparison} />
+          <GiaoBanNarrativePanel periodType="WEEK" periodKey={periodKey} periodLabel={periodLabel} />
         </div>
-      </div>
-
-      {tab === "dashboard" && (
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-v5-ink">Dashboard theo nhóm chỉ tiêu</h2>
-              <p className="text-[11px] text-v5-muted">
-                Thẻ KPI tự sinh từ nhóm &amp; chỉ tiêu đang cấu hình · {periodLabel}
-              </p>
-            </div>
-            {can("metrics.config") && (
-              <Button variant="outline" size="sm" asChild>
-                <Link href="/giao-ban/cau-hinh">
-                  <Settings2 className="h-3.5 w-3.5" /> Tạo nhóm &amp; chỉ tiêu
-                </Link>
-              </Button>
-            )}
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {([
-              ["ALL", "Tất cả"],
-              ["THUE", "Thu NSNN"],
-              ["KIM_NGACH", "Kim ngạch XNK"],
-              ["KSBL", "Kiểm soát CBL"],
-              ["QLRR", "Nghiệp vụ khác"],
-              ["TONG_HOP", "KTSTQ"],
-            ] as const).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setDomain(key)}
-                className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors ${
-                  domain === key
-                    ? "border-v5-accent bg-v5-accent text-white"
-                    : "border-v5-line bg-v5-surface text-v5-muted hover:bg-v5-bg hover:text-v5-ink"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <GroupMetricCards
-            groups={domainGroups}
-            period={period}
-            periodLabel={periodLabel}
-          />
-        </section>
       )}
 
-      {tab === "tonghop" && (
-        <>
-          <div data-tour="giao-ban-summary">
-            <RevenueSummaryTable
-              groups={summary?.groups || []}
-              comparison={summary?.comparison}
-              latestDate={taxMetric?.latestDate}
-              period="month"
-              periodLabel="Tháng này"
-            />
-          </div>
-          <Card className="p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-[11px] text-v5-muted">
-                Bảng tổng hợp đặt trên cùng. Chuyển tab <b className="text-v5-ink">Theo chỉ tiêu</b> để xem toàn bộ chỉ tiêu, hoặc{" "}
-                <b className="text-v5-ink">So sánh</b> để xem biểu đồ.
-              </div>
-              <Button variant="ghost" size="sm" onClick={() => setTab("sohieu")}>
-                Xem biểu đồ <ChevronRight className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-          </Card>
-        </>
-      )}
+      {tab === "thue" && <ThueDashboard groups={groups} comparison={summary?.comparison} />}
+      {tab === "kim-ngach" && <KimNgachDashboard groups={groups} comparison={summary?.comparison} />}
+      {tab === "ksbl" && <KsblDashboard groups={groups} />}
+      {tab === "khac" && <OtherDashboard groups={groups} />}
+      {tab === "ktstq" && <KtstqDashboard groups={groups} />}
 
-      {tab === "chitiet" && (
-        <section className="space-y-2">
-          <div>
-            <h2 className="text-sm font-semibold text-v5-ink">Bảng số liệu theo chỉ tiêu</h2>
-            <p className="text-[11px] text-v5-muted">Ngày · Tuần · Tháng · Quý · Năm · trạng thái nhập liệu</p>
-          </div>
-          <MetricsSummaryTable groups={summary?.groups || []} />
-        </section>
-      )}
-
-      {tab === "sohieu" && (
-        <section className="space-y-3">
-          <div>
-            <h2 className="text-sm font-semibold text-v5-ink">Biểu đồ so sánh</h2>
-            <p className="text-[11px] text-v5-muted">Số thu theo kỳ và theo phân loại · đơn vị tỷ đồng</p>
-          </div>
-          <RevenueCharts metrics={metrics} comparison={summary?.comparison} />
-          <RevenueSummaryTable
-            groups={summary?.groups || []}
-            comparison={summary?.comparison}
-            latestDate={taxMetric?.latestDate}
-            period="month"
-            periodLabel="Tháng này"
-          />
-        </section>
+      {tab === "tong-hop" && (
+        <TongHopBaoCao>
+          <GiaoBanNarrativePanel periodType="WEEK" periodKey={periodKey} periodLabel={periodLabel} />
+        </TongHopBaoCao>
       )}
 
       <div className="flex justify-end">
