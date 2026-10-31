@@ -310,7 +310,7 @@ export default function CauHinhSoLieuPage() {
     const common = {
       personId: assignDraft.personId,
       canEnter: assignDraft.canEnter,
-      canConfirm: assignDraft.canConfirm,
+      canConfirm: false,
       allowBackdateDays: assignDraft.allowBackdateDays === "" ? null : Number(assignDraft.allowBackdateDays),
       validFrom: assignDraft.validFrom || null,
       validTo: assignDraft.validTo || null,
@@ -624,10 +624,6 @@ export default function CauHinhSoLieuPage() {
                         Nhập hằng ngày
                       </label>
                       <label className="flex items-center gap-1 text-[11px] px-1">
-                        <input type="checkbox" checked={newMetric.requireConfirm} onChange={(e) => setNewMetric({ ...newMetric, requireConfirm: e.target.checked })} />
-                        Cần kiểm tra
-                      </label>
-                      <label className="flex items-center gap-1 text-[11px] px-1">
                         <input type="checkbox" checked={newMetric.showOnDashboard} onChange={(e) => setNewMetric({ ...newMetric, showOnDashboard: e.target.checked })} />
                         Hiện trên Trang chủ
                       </label>
@@ -636,7 +632,7 @@ export default function CauHinhSoLieuPage() {
                       <button
                         disabled={busy === "metric.create"}
                         onClick={async () => {
-                          const r = await post("metric", "create", { ...newMetric, groupId: selGroup.id }, "Đã tạo chỉ tiêu");
+                          const r = await post("metric", "create", { ...newMetric, requireConfirm: false, groupId: selGroup.id }, "Đã tạo chỉ tiêu");
                           if (r) {
                             setNewMetricOpen(false);
                             setNewMetric({ ...newMetric, code: "", name: "" });
@@ -735,10 +731,6 @@ export default function CauHinhSoLieuPage() {
                               <option value="INCREMENTAL">Lưu dạng: Số phát sinh</option>
                               <option value="CUMULATIVE">Lưu dạng: Lũy kế ngày</option>
                             </select>
-                            <label className="flex items-center gap-1 text-[11px]">
-                              <input type="checkbox" checked={!!metricDraft.requireConfirm} onChange={(e) => setMetricDraft({ ...metricDraft, requireConfirm: e.target.checked })} />
-                              Cần kiểm tra (Nháp → Gửi → Xác nhận)
-                            </label>
                             <label className="flex items-center gap-1 text-[11px]">
                               <input type="checkbox" checked={!!metricDraft.showOnDashboard} onChange={(e) => setMetricDraft({ ...metricDraft, showOnDashboard: e.target.checked })} />
                               Hiện trên Trang chủ
@@ -858,7 +850,7 @@ export default function CauHinhSoLieuPage() {
                           <div className="flex gap-2">
                             <button
                               disabled={busy === "metric.update"}
-                              onClick={() => post("metric", "update", { id: m.id, ...metricDraft }, "Đã lưu chỉ tiêu")}
+                              onClick={() => post("metric", "update", { id: m.id, ...metricDraft, requireConfirm: false }, "Đã lưu chỉ tiêu")}
                               className="px-4 py-2 rounded-lg bg-v5-accent text-white text-[11px] font-semibold disabled:opacity-40"
                             >
                               Lưu chỉ tiêu
@@ -1058,15 +1050,15 @@ export default function CauHinhSoLieuPage() {
         {/* ============ PHÂN CÔNG ============ */}
         {tab === "ASSIGN" && (
           <div className="bg-v5-surface rounded-xl border border-v5-line/50 p-4 flex flex-col gap-3">
-            <span className="text-[12px] text-v5-ink font-bold">Phân công nhập liệu / kiểm tra</span>
+            <span className="text-[12px] text-v5-ink font-bold">Phân công nhập liệu</span>
             <p className="text-[11px] text-v5-muted">
-              Lãnh đạo luôn nhập và xác nhận được mọi chỉ tiêu. Cán bộ chỉ nhập/xác nhận theo phân công tại đây (theo nhóm hoặc theo từng chỉ
-              tiêu, có giới hạn số ngày được nhập bù).
+              Lãnh đạo luôn nhập được mọi chỉ tiêu. Cán bộ chỉ nhập theo phân công tại đây (theo nhóm hoặc theo từng chỉ
+              tiêu, có giới hạn số ngày được nhập bù). Số liệu lưu là ghi nhận chính thức, có nhật ký sửa đổi.
             </p>
             <div className="rounded-lg border border-v5-accent/20 bg-v5-accent-soft/40 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[12px] font-bold text-v5-ink">Phân công nhanh theo nhóm</span>
-                <span className="text-[11px] text-v5-muted">6 nhóm · chọn 1 người nhập, 1 người xác nhận</span>
+                <span className="text-[11px] text-v5-muted">6 nhóm · chọn 1 người nhập</span>
               </div>
               <p className="mt-1 text-[11px] text-v5-muted">
                 Chỉ cần chọn người cho từng nhóm. Phân công chi tiết theo từng chỉ tiêu nằm trong mục Nâng cao bên dưới.
@@ -1077,7 +1069,6 @@ export default function CauHinhSoLieuPage() {
                     <tr className="border-b border-v5-line/40 text-left text-[11px] text-v5-muted">
                       <th className="px-2 py-1.5">Nhóm chỉ tiêu</th>
                       <th className="px-2 py-1.5">Người nhập</th>
-                      <th className="px-2 py-1.5">Người xác nhận</th>
                       <th className="px-2 py-1.5 text-right">Lưu</th>
                     </tr>
                   </thead>
@@ -1107,26 +1098,6 @@ export default function CauHinhSoLieuPage() {
                               ))}
                             </select>
                           </td>
-                          <td className="px-2 py-1.5">
-                            <select
-                              value={row.confirm}
-                              onChange={(e) =>
-                                setQuickAssign((prev) => ({
-                                  ...prev,
-                                  [g.id]: { ...row, confirm: e.target.value },
-                                }))
-                              }
-                              className="h-8 w-full rounded border border-v5-line bg-v5-surface px-2 text-[12px]"
-                            >
-                              <option value="">— cùng người nhập —</option>
-                              {(cfg?.people || []).map((person: any) => (
-                                <option key={person.id} value={person.id}>
-                                  {person.code ? `${person.code} — ` : ""}
-                                  {person.fullName}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
                           <td className="px-2 py-1.5 text-right">
                             <button
                               type="button"
@@ -1138,7 +1109,6 @@ export default function CauHinhSoLieuPage() {
                                   {
                                     groupId: g.id,
                                     enterPersonId: row.enter,
-                                    confirmPersonId: row.confirm || row.enter,
                                   },
                                   `Đã phân công nhóm ${g.name}`
                                 )
@@ -1167,7 +1137,6 @@ export default function CauHinhSoLieuPage() {
                     <th className="px-2 py-1.5">Người</th>
                     <th className="px-2 py-1.5">Phạm vi</th>
                     <th className="px-2 py-1.5 text-center">Nhập</th>
-                    <th className="px-2 py-1.5 text-center">Xác nhận</th>
                     <th className="px-2 py-1.5">Nhập bù tối đa</th>
                     <th className="px-2 py-1.5">Hiệu lực</th>
                     <th className="px-2 py-1.5">Trạng thái</th>
@@ -1182,7 +1151,6 @@ export default function CauHinhSoLieuPage() {
                         {a.groupId ? `Nhóm: ${groupNameById.get(a.groupId) || "?"}` : `Chỉ tiêu: ${metricById.get(a.metricId)?.name || "?"}`}
                       </td>
                       <td className="px-2 py-1.5 text-center">{a.canEnter ? "✓" : ""}</td>
-                      <td className="px-2 py-1.5 text-center">{a.canConfirm ? "✓" : ""}</td>
                       <td className="px-2 py-1.5">{a.allowBackdateDays === null ? "Theo chỉ tiêu" : a.allowBackdateDays === -1 ? "Không giới hạn" : `${a.allowBackdateDays} ngày`}</td>
                       <td className="px-2 py-1.5 text-[11px]">{(a.validFrom ? fmtDate(a.validFrom) : "…") + " → " + (a.validTo ? fmtDate(a.validTo) : "…")}</td>
                       <td className="px-2 py-1.5">
@@ -1200,7 +1168,7 @@ export default function CauHinhSoLieuPage() {
                   ))}
                   {(cfg?.assignments || []).length === 0 && (
                     <tr>
-                      <td colSpan={8} className="px-2 py-3 text-center text-v5-muted italic">
+                      <td colSpan={7} className="px-2 py-3 text-center text-v5-muted italic">
                         Chưa có phân công nào
                       </td>
                     </tr>
@@ -1262,10 +1230,6 @@ export default function CauHinhSoLieuPage() {
                   <label className="flex items-center gap-1">
                     <input type="checkbox" checked={assignDraft.canEnter} onChange={(e) => setAssignDraft((d: any) => ({ ...d, canEnter: e.target.checked }))} />
                     Được nhập
-                  </label>
-                  <label className="flex items-center gap-1" title="Không tự bật cho hàng loạt — chỉ tích khi thật sự cần quyền xác nhận">
-                    <input type="checkbox" checked={assignDraft.canConfirm} onChange={(e) => setAssignDraft((d: any) => ({ ...d, canConfirm: e.target.checked }))} />
-                    Được xác nhận
                   </label>
                 </div>
                 <input value={assignDraft.allowBackdateDays} onChange={(e) => setAssignDraft((d: any) => ({ ...d, allowBackdateDays: e.target.value }))} className="px-2 py-1.5 rounded border border-v5-line text-[12px]" placeholder="Nhập bù tối đa (ngày, để trống = theo chỉ tiêu)" />
