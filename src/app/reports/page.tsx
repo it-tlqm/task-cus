@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { BadgeCheck, Download, Filter, Lock, LockKeyhole, Search, Table2, X } from "lucide-react";
 import { toast } from "@/components/ui/Toast";
-import { getCurrentPeriodLabels } from "@/lib/period-helper";
+import { getCurrentPeriodLabels, getIsoWeekBounds, getIsoWeekFromDate } from "@/lib/period-helper";
 import { usePermissions } from "@/hooks/usePermissions";
 import { Badge } from "@/components/v5/ui/badge";
 import { Button } from "@/components/v5/ui/button";
@@ -118,9 +118,59 @@ function ReportsContent() {
 
   // Dynamic real data from PostgreSQL
   const [dbTasks, setDbTasks] = useState<any[]>([]);
+  const [dbLeaves, setDbLeaves] = useState<any[]>([]);
   const [dbSummary, setDbSummary] = useState<any>(null);
   const [dbUnits, setDbUnits] = useState<any[]>([]);
   const [dbOfficers, setDbOfficers] = useState<any[]>([]);
+
+  const scheduleRange = React.useMemo(() => {
+    const now = new Date();
+    if (period === "today") {
+      const start = new Date(now);
+      start.setHours(0, 0, 0, 0);
+      const end = new Date(now);
+      end.setHours(23, 59, 59, 999);
+      return { start, end };
+    }
+    if (period === "week") {
+      const iso = getIsoWeekFromDate(now);
+      const bounds = getIsoWeekBounds(iso.year, iso.weekNumber);
+      return { start: bounds.startAt, end: bounds.endInclusive };
+    }
+    if (period === "month") {
+      return {
+        start: new Date(now.getFullYear(), now.getMonth(), 1),
+        end: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999),
+      };
+    }
+    const quarterStart = Math.floor(now.getMonth() / 3) * 3;
+    return {
+      start: new Date(now.getFullYear(), quarterStart, 1),
+      end: new Date(now.getFullYear(), quarterStart + 3, 0, 23, 59, 59, 999),
+    };
+  }, [period]);
+
+  const scheduleTasks = React.useMemo(() => {
+    return dbTasks
+      .filter((task: any) => {
+        const deadline = new Date(task.currentDeadline);
+        return !isNaN(deadline.getTime()) && deadline >= scheduleRange.start && deadline <= scheduleRange.end;
+      })
+      .sort((a: any, b: any) => new Date(a.currentDeadline).getTime() - new Date(b.currentDeadline).getTime())
+      .slice(0, 20);
+  }, [dbTasks, scheduleRange]);
+
+  const scheduleLeaves = React.useMemo(() => {
+    return dbLeaves
+      .filter((leave: any) => {
+        if (leave.status !== "APPROVED") return false;
+        const start = new Date(leave.startDate);
+        const end = new Date(leave.endDate);
+        return start <= scheduleRange.end && end >= scheduleRange.start;
+      })
+      .sort((a: any, b: any) => new Date(a.startDate).getTime() - new Date(b.startDate).getTime())
+      .slice(0, 20);
+  }, [dbLeaves, scheduleRange]);
 
   const [snapshotsList, setSnapshotsList] = useState<any[]>([]);
   const [availablePeriods, setAvailablePeriods] = useState<any[]>([]);
@@ -244,9 +294,17 @@ function ReportsContent() {
       })
       .catch((err) => console.log("Fetch tasks error:", err));
 
-    // 4. Fetch units
-    fetch("/api/org-units/tree")
+    // 3b. Fetch approved leaves for the schedule section
+    fetch("/api/leaves")
       .then((res) => res.json())
+      .then((data) => {
+        const rows = Array.isArray(data) ? data : data.data || [];
+        if (Array.isArray(rows)) setDbLeaves(rows);
+      })
+      .catch((err) => console.log("Fetch leaves error:", err));
+
+    // 4. Fetch units
+    fetch("/api/org-units/tree")      .then((res) => res.json())
       .then((data) => {
         const units = data.flatList || data.data || [];
         if (Array.isArray(units) && units.length > 0) {
@@ -1160,6 +1218,92 @@ function ReportsContent() {
                 >
                   Trang sau
                 </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Lịch công tác trong kỳ */}
+          <div className="p-space-md lg:p-space-lg bg-v5-surface rounded-xl shadow-sm flex flex-col gap-space-md">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <V5Icon name="calendar_month" className="text-v5-accent text-[20px]" />
+                <h2 className="text-lg text-v5-ink">Lịch công tác trong kỳ</h2>
+              </div>
+              <Link href="/calendar" className="text-[12px] text-v5-accent hover:underline">
+                Mở lịch đầy đủ
+              </Link>
+            </div>
+            <div className="grid gap-space-md lg:grid-cols-2">
+              <div>
+                <div className="mb-2 text-[12px] font-semibold text-v5-ink">
+                  Việc đến hạn ({scheduleTasks.length})
+                </div>
+                {scheduleTasks.length > 0 ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-[12px]">
+                      <thead>
+                        <tr className="border-b border-v5-line text-left text-[11px] text-v5-muted">
+                          <th className="py-1.5 pr-2 font-semibold">Hạn</th>
+                          <th className="py-1.5 pr-2 font-semibold">Nhiệm vụ</th>
+                          <th className="py-1.5 font-semibold">Phụ trách</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {scheduleTasks.map((task: any) => (
+                          <tr key={task.id} className="border-b border-v5-line/60">
+                            <td className="whitespace-nowrap py-1.5 pr-2 text-v5-muted">
+                              {new Date(task.currentDeadline).toLocaleDateString("vi-VN")}
+                            </td>
+                            <td className="py-1.5 pr-2 text-v5-ink">{task.title}</td>
+                            <td className="py-1.5 text-v5-muted">{task.owner?.fullName || "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="text-[12px] text-v5-muted">Không có việc đến hạn trong kỳ.</div>
+                )}
+              </div>
+              <div>
+                <div className="mb-2 text-[12px] font-semibold text-v5-ink">
+                  Nghỉ phép ({scheduleLeaves.length})
+                </div>
+                {scheduleLeaves.length > 0 ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-[12px]">
+                      <thead>
+                        <tr className="border-b border-v5-line text-left text-[11px] text-v5-muted">
+                          <th className="py-1.5 pr-2 font-semibold">Cán bộ</th>
+                          <th className="py-1.5 pr-2 font-semibold">Loại</th>
+                          <th className="py-1.5 font-semibold">Thời gian</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {scheduleLeaves.map((leave: any) => (
+                          <tr key={leave.id} className="border-b border-v5-line/60">
+                            <td className="py-1.5 pr-2 text-v5-ink">{leave.person?.fullName || "—"}</td>
+                            <td className="py-1.5 pr-2 text-v5-muted">
+                              {leave.type === "NGHI_PHEP"
+                                ? "Nghỉ phép"
+                                : leave.type === "NGHI_BU"
+                                  ? "Nghỉ bù"
+                                  : leave.type === "CONG_TAC"
+                                    ? "Công tác"
+                                    : "Nghỉ cuối tuần"}
+                            </td>
+                            <td className="whitespace-nowrap py-1.5 text-v5-muted">
+                              {new Date(leave.startDate).toLocaleDateString("vi-VN")} –{" "}
+                              {new Date(leave.endDate).toLocaleDateString("vi-VN")}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="text-[12px] text-v5-muted">Không có cán bộ nghỉ trong kỳ.</div>
+                )}
               </div>
             </div>
           </div>
