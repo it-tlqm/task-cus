@@ -37,6 +37,7 @@ const PERIODS: Array<{ key: PeriodKey; label: string }> = [
 interface Summary {
   groups: Array<{
     id: string;
+    code?: string;
     name: string;
     metrics: Array<{
       id: string;
@@ -80,6 +81,7 @@ export default function V5GiaoBanPage() {
   const quarter = Math.floor(vn.month / 3) + 1;
   const [period, setPeriod] = useState<PeriodKey>("month");
   const [tab, setTab] = useState<"dashboard" | "tonghop" | "chitiet" | "sohieu">("dashboard");
+  const [domain, setDomain] = useState<"ALL" | "THUE" | "KIM_NGACH" | "KSBL" | "QLRR" | "TONG_HOP">("ALL");
   const [summary, setSummary] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -142,6 +144,14 @@ export default function V5GiaoBanPage() {
       },
     ];
   }, [metrics]);
+
+  const domainGroups = useMemo(() => {
+    const groups = summary?.groups || [];
+    if (domain === "ALL") return groups;
+    const codes = domain === "QLRR" ? ["QLRR", "THAM_VAN"] : [domain];
+    return groups.filter((group) => group.code && codes.includes(group.code));
+  }, [summary, domain]);
+
   const periodLabel =
     period === "week"
       ? summary?.range?.week?.label || `Tuần ${iso.weekNumber}/${vn.year}`
@@ -318,8 +328,31 @@ export default function V5GiaoBanPage() {
               </Button>
             )}
           </div>
+          <div className="flex flex-wrap gap-1.5">
+            {([
+              ["ALL", "Tất cả"],
+              ["THUE", "Thu NSNN"],
+              ["KIM_NGACH", "Kim ngạch XNK"],
+              ["KSBL", "Kiểm soát CBL"],
+              ["QLRR", "Nghiệp vụ khác"],
+              ["TONG_HOP", "KTSTQ"],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setDomain(key)}
+                className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors ${
+                  domain === key
+                    ? "border-v5-accent bg-v5-accent text-white"
+                    : "border-v5-line bg-v5-surface text-v5-muted hover:bg-v5-bg hover:text-v5-ink"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <GroupMetricCards
-            groups={summary?.groups || []}
+            groups={domainGroups}
             period={period}
             periodLabel={periodLabel}
           />
