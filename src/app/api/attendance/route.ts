@@ -3,6 +3,7 @@ import { prisma } from "@/server/db";
 import { authenticateRequest } from "@/server/auth";
 import { getAuthorizedUnitIds, jsonError } from "@/server/guard";
 import { getAttendanceExcludedPersonIds } from "@/server/attendance-scope";
+import { createNotification } from "@/server/notifications";
 
 const SYMBOLS = new Set(["X", "1/2", "P", "KP", "CT", "OFF"]);
 
@@ -141,6 +142,7 @@ export async function GET(req: NextRequest) {
         endDate: isoDate(leave.endDate),
       })),
       canEdit: user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER",
+      canHandover: true,
     });
   } catch (error: any) {
     return jsonError("Lỗi khi tải bảng chấm công: " + error.message, 500);
@@ -151,12 +153,15 @@ export async function POST(req: NextRequest) {
   try {
     const user = await authenticateRequest(req);
     if (!user) return jsonError("Yêu cầu đăng nhập", 401);
-    if (user.role !== "UNIT_LEADER" && user.role !== "DEPARTMENT_LEADER") {
-      return jsonError("Chỉ lãnh đạo/trưởng bộ phận được chấm công", 403);
-    }
 
     const body = await req.json();
     const action = String(body.action || "");
+    // Bàn giao người trực: mọi tài khoản đã đăng nhập đều được gán/đổi.
+    // Sửa ký hiệu chấm công vẫn chỉ dành cho lãnh đạo/trưởng bộ phận.
+    if (action !== "handover" && user.role !== "UNIT_LEADER" && user.role !== "DEPARTMENT_LEADER") {
+      return jsonError("Chỉ lãnh đạo/trưởng bộ phận được chấm công", 403);
+    }
+
     const month = Number(body.month);
     const year = Number(body.year);
     if (month < 1 || month > 12 || year < 2000 || year > 2100) {
@@ -485,9 +490,11 @@ export async function POST(req: NextRequest) {
         where: scope.isRoot
           ? { id: { in: [fromPersonId, toPersonId] }, status: "ACTIVE" }
           : { id: { in: [fromPersonId, toPersonId] }, status: "ACTIVE", assignments: { some: { unitId: { in: scope.ids } } } },
-        select: { id: true },
+        select: { id: true, fullName: true },
       });
       if (people.length !== 2) return jsonError("Người bàn giao/nhận không thuộc đơn vị", 403);
+      const nameById = new Map(people.map((person) => [person.id, person.fullName]));
+      const displayDate = dateStr.split("-").reverse().join("/");
 
       const row = await prisma.attendanceHandover.upsert({
         where: { unitId_date: { unitId, date } },
@@ -506,6 +513,42 @@ export async function POST(req: NextRequest) {
           createdById: user.personId,
         },
       });
+
+      if (toPersonId !== user.personId) {
+        const noteText = body.note ? ` Ghi chú: ${String(body.note).slice(0, 200)}` : "";
+        await createNotification({
+          recipientId: toPersonId,
+          category: "system",
+          type: "ATTENDANCE_HANDOVER_ASSIGNED",
+          title: "Bạn được phân công trực chấm công",
+          content: `${user.fullName || "Đồng nghiệp"} đã bàn giao trực chấm công ngày ${displayDate} cho bạn.${noteText}`,
+          tag: "CHẤM CÔNG",
+          tagType: "primary",
+          entityType: "ATTENDANCE",
+          entityId: row.id,
+          actionUrl: "/attendance",
+          actionLabel: "Mở chấm công",
+          idempotencyKey: `attendance-handover:${unitId}:${dateStr}:${toPersonId}`,
+        });
+      }
+
+      if (fromPersonId !== user.personId && fromPersonId !== toPersonId) {
+        await createNotification({
+          recipientId: fromPersonId,
+          category: "system",
+          type: "ATTENDANCE_HANDOVER_ASSIGNED",
+          title: "Bạn được ghi nhận trực chấm công",
+          content: `${user.fullName || "Đồng nghiệp"} đã ghi nhận bạn trực chấm công ngày ${displayDate} và bàn giao cho ${nameById.get(toPersonId) || "đồng nghiệp"}.`,
+          tag: "CHẤM CÔNG",
+          tagType: "primary",
+          entityType: "ATTENDANCE",
+          entityId: row.id,
+          actionUrl: "/attendance",
+          actionLabel: "Mở chấm công",
+          idempotencyKey: `attendance-handover-from:${unitId}:${dateStr}:${fromPersonId}:${toPersonId}`,
+        });
+      }
+
       return NextResponse.json({ success: true, handover: { ...row, date: isoDate(row.date) } });
     }
 

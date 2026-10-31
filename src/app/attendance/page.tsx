@@ -63,6 +63,7 @@ interface AttendanceData {
   handovers: AttendanceHandover[];
   leaves?: AttendanceLeave[];
   canEdit: boolean;
+  canHandover?: boolean;
 }
 
 const SYMBOLS = ["X", "1/2", "P", "KP", "CT", "OFF"] as const;
@@ -120,6 +121,7 @@ export default function AttendancePage() {
   const pendingRef = useRef(pending);
 
   const canEdit = !!data?.canEdit;
+  const canHandover = data?.canHandover ?? true;
 
   const load = useCallback(async (showLoading = true) => {
     if (!user) return;
@@ -344,7 +346,7 @@ export default function AttendancePage() {
   };
 
   const saveHandover = async () => {
-    if (!canEdit || !data) return;
+    if (!canHandover || !data) return;
     if (!handoverFrom || !handoverTo) {
       toast.warning("Chọn người bàn giao và người nhận bàn giao");
       return;
@@ -511,7 +513,7 @@ export default function AttendancePage() {
             <select
               value={handoverFrom}
               onChange={(e) => setHandoverFrom(e.target.value)}
-              disabled={!canEdit}
+              disabled={!canHandover}
               className="h-9 rounded-lg border border-v5-line bg-v5-surface px-2 text-[12px] font-normal text-v5-ink"
             >
               {people.map((p) => <option key={p.id} value={p.id}>{p.fullName}</option>)}
@@ -522,7 +524,7 @@ export default function AttendancePage() {
             <select
               value={handoverTo}
               onChange={(e) => setHandoverTo(e.target.value)}
-              disabled={!canEdit}
+              disabled={!canHandover}
               className="h-9 rounded-lg border border-v5-line bg-v5-surface px-2 text-[12px] font-normal text-v5-ink"
             >
               {people.map((p) => <option key={p.id} value={p.id}>{p.fullName}</option>)}
@@ -533,13 +535,13 @@ export default function AttendancePage() {
             <input
               value={handoverNote}
               onChange={(e) => setHandoverNote(e.target.value)}
-              disabled={!canEdit}
+              disabled={!canHandover}
               placeholder="Tình hình ca trực, việc cần theo dõi..."
               className="h-9 rounded-lg border border-v5-line bg-v5-surface px-3 text-[12px] font-normal text-v5-ink"
             />
           </label>
         </div>
-        {canEdit && (
+        {canHandover && (
           <div className="mt-2 flex justify-end">
             <button
               type="button"
