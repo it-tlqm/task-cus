@@ -10,6 +10,8 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleHelp,
+  Copy,
+  Eraser,
   Loader2,
   RefreshCw,
   Save,
@@ -146,6 +148,7 @@ export default function V5EntryPage() {
   const [globalMode, setGlobalMode] = useState<"INCREMENTAL" | "CUMULATIVE">("INCREMENTAL");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [copying, setCopying] = useState(false);
   const [onlyTodo, setOnlyTodo] = useState(false);
   const [keyOnly, setKeyOnly] = useState(true);
   const [search, setSearch] = useState("");
@@ -350,6 +353,100 @@ export default function V5EntryPage() {
       setSaving(false);
     }
   };
+
+  const copyPreviousPeriod = async () => {
+    if (!data || copying) return;
+    setCopying(true);
+    try {
+      const prevDate = shiftPeriodAnchor(entryPeriod, date, -1);
+      const res = await fetch(`/api/metrics/entries?date=${prevDate}&entryPeriod=${entryPeriod}`, {
+        cache: "no-store",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) throw new Error(json.error || "Không tải được số liệu kỳ trước");
+
+      const previous = new Map<string, number | null>();
+      for (const group of json.groups as EntryGroup[]) {
+        for (const metric of group.metrics) {
+          for (const value of metric.values) {
+            previous.set(`${metric.id}|${value.classificationId}`, value.enteredValueBase ?? value.valueBase);
+          }
+        }
+      }
+
+      const updates: Record<string, string> = {};
+      for (const group of data.groups) {
+        for (const metric of group.metrics) {
+          for (const value of metric.values) {
+            if (!value.canEdit) continue;
+            const key = `${metric.id}|${value.classificationId}`;
+            if ((values[key] || "").trim() !== "") continue;
+            const previousValue = previous.get(key);
+            if (previousValue === null || previousValue === undefined) continue;
+            updates[key] = baseToInput(previousValue, metric);
+          }
+        }
+      }
+
+      const count = Object.keys(updates).length;
+      if (count === 0) {
+        toast.error("Không có ô trống nào để điền từ kỳ trước");
+        return;
+      }
+      setValues((prev) => ({ ...prev, ...updates }));
+      toast.success(`Đã điền ${count} ô trống từ kỳ trước. Kiểm tra lại rồi bấm Lưu.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Không sao chép được kỳ trước");
+    } finally {
+      setCopying(false);
+    }
+  };
+
+  const fillZeros = () => {
+    if (!data) return;
+    const updates: Record<string, string> = {};
+    for (const group of data.groups) {
+      for (const metric of group.metrics) {
+        if (metric.valueKind !== "FLOW") continue;
+        for (const value of metric.values) {
+          if (!value.canEdit) continue;
+          const key = `${metric.id}|${value.classificationId}`;
+          if ((values[key] || "").trim() !== "") continue;
+          updates[key] = "0";
+        }
+      }
+    }
+    const count = Object.keys(updates).length;
+    if (count === 0) {
+      toast.error("Không còn ô trống nào");
+      return;
+    }
+    setValues((prev) => ({ ...prev, ...updates }));
+    toast.success(`Đã điền 0 cho ${count} ô trống. Kiểm tra lại rồi bấm Lưu.`);
+  };
+
+  const focusNextInput = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    const inputs = Array.from(document.querySelectorAll<HTMLInputElement>("[data-entry-input]"));
+    const index = inputs.indexOf(event.currentTarget);
+    const next = inputs[index + 1];
+    if (next) {
+      next.focus();
+      next.select();
+    }
+  };
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        if (!saving && changedCount > 0) void save();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [saving, changedCount, save]);
 
   const openHelper = async (metric: EntryMetric, value: EntryValue) => {
     if (!data) return;
@@ -624,6 +721,26 @@ export default function V5EntryPage() {
                   Mọi chỉ tiêu
                 </button>
               </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={copyPreviousPeriod}
+                disabled={copying || loading}
+                title="Điền các ô đang trống bằng số của kỳ trước"
+              >
+                <Copy className="h-3.5 w-3.5" /> {copying ? "Đang chép…" : "Sao chép kỳ trước"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={fillZeros}
+                disabled={loading}
+                title="Điền 0 cho các ô phát sinh còn trống"
+              >
+                <Eraser className="h-3.5 w-3.5" /> Điền 0 ô trống
+              </Button>
               {onlyTodo && (
                 <span className="text-[10px] text-v5-muted">Đang ẩn chỉ tiêu đã nhập đủ</span>
               )}
@@ -702,119 +819,134 @@ export default function V5EntryPage() {
             </div>
           )}
 
-          {!loading &&
-            visibleGroups.map((group) => (
-              <section key={group.id} className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-[11px] font-bold uppercase tracking-wide text-v5-muted">{group.name}</h2>
-                  <span className="text-[10px] text-v5-muted">{group.metrics.length} chỉ tiêu</span>
-                </div>
-                <div className="grid grid-cols-1 gap-3">
-                  {group.metrics.map((metric) => (
-                    <Card key={metric.id} className="overflow-hidden">
-                      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-v5-line/70 px-4 py-3">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate text-sm font-semibold text-v5-ink">{metric.name}</span>
-                            {metric.requireConfirm && <Badge variant="warning">Cần kiểm tra</Badge>}
-                            {metric.valueKind === "BALANCE" && <Badge variant="accent">Số dư</Badge>}
-                            {metric.valueKind === "FLOW" && (
-                              <Badge variant="outline">Phát sinh / Lũy kế</Badge>
-                            )}
-                          </div>
-                          <div className="mt-0.5 text-[10px] text-v5-muted">
-                            {metric.unitLabel}
-                          </div>
-                        </div>
-                        {metric.entryPeriod !== "DAY" && (
-                          <Badge variant="outline">Kỳ {ENTRY_PERIOD_LABELS[metric.entryPeriod].toLowerCase()}</Badge>
-                        )}
-                      </div>
-                      <div className="space-y-2 px-4 py-3">
-                        {metric.values.map((value) => {
-                          const key = `${metric.id}|${value.classificationId}`;
-                          const status = value.status || "";
-                          const rowMode = modes[key] || "INCREMENTAL";
-                          const canChooseMode = metric.valueKind === "FLOW";
-                          const openingDisplay =
-                            value.openingBalanceBase != null
-                              ? Number(value.openingBalanceBase / (metric.displayScale || 1)).toLocaleString(
-                                  "vi-VN",
-                                  { maximumFractionDigits: metric.decimals ?? 2 }
-                                )
-                              : "0";
-                          const canUseHelper = value.canEdit && metric.valueKind !== "BALANCE";
-                          return (
-                            <div key={key} className="grid gap-2 sm:grid-cols-[minmax(110px,1fr)_180px_auto] sm:items-center">
-                              <div className="min-w-0 text-[12px] text-v5-muted">
-                                <div className="flex flex-wrap items-center gap-1">
-                                  <span className="truncate">{value.label || "—"}</span>
-                                  <Badge variant={statusVariant(status)}>{statusLabel(status)}</Badge>
-                                </div>
-                                {canChooseMode && rowMode === "CUMULATIVE" && (
-                                  <div className="mt-1 text-[10px] text-v5-gold-ink">
-                                    Đang nhập tổng lũy kế
-                                  </div>
-                                )}
-                              </div>
-                              <div className="min-w-0">
-                                <FormattedNumberInput
-                                  value={values[key] ?? ""}
-                                  onValueChange={(raw) => setValues((prev) => ({ ...prev, [key]: raw }))}
-                                  disabled={!value.canEdit || saving}
-                                  placeholder={
-                                    value.canEdit
-                                      ? rowMode === "CUMULATIVE"
-                                        ? "Nhập tổng lũy kế…"
-                                        : canChooseMode
-                                          ? "Nhập số phát sinh…"
-                                          : "Nhập số…"
-                                      : "—"
-                                  }
-                                  className="h-9 w-full border border-v5-line bg-v5-surface px-2.5 text-right text-[12px] tabular-nums text-v5-ink outline-none focus:border-v5-accent focus:ring-2 focus:ring-v5-accent/10 disabled:bg-v5-bg disabled:text-v5-muted"
-                                />
-                                {rowMode === "CUMULATIVE" && canChooseMode && (
-                                  <div className="mt-0.5 text-right text-[10px] text-v5-muted">
-                                    <div title={`Đơn vị: ${metric.unitLabel}`}>
-                                      Lũy kế trước kỳ:{" "}
-                                      <span className="font-semibold tabular-nums text-v5-ink">
-                                        {openingDisplay}
-                                      </span>
+          {!loading && visibleGroups.length > 0 && (
+            <div className="overflow-x-auto rounded-xl border border-v5-line bg-v5-surface">
+              <table className="w-full min-w-[760px] border-collapse text-left">
+                <thead>
+                  <tr className="border-b border-v5-line bg-v5-bg/60 text-[10px] uppercase tracking-wide text-v5-muted">
+                    <th className="px-3 py-2 font-semibold">Chỉ tiêu</th>
+                    <th className="px-2 py-2 font-semibold">Phân loại</th>
+                    <th className="w-16 px-2 py-2 font-semibold">Đơn vị</th>
+                    <th className="w-44 px-2 py-2 text-right font-semibold">Giá trị</th>
+                    <th className="w-24 px-2 py-2 font-semibold">Trạng thái</th>
+                    <th className="w-10 px-2 py-2" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleGroups.map((group) => (
+                    <React.Fragment key={group.id}>
+                      <tr className="bg-v5-bg/50">
+                        <td colSpan={6} className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wide text-v5-muted">
+                          {group.name}
+                          <span className="ml-1 font-normal normal-case">· {group.metrics.length} chỉ tiêu</span>
+                        </td>
+                      </tr>
+                      {group.metrics.map((metric) => (
+                        <React.Fragment key={metric.id}>
+                          {metric.values.map((value, valueIndex) => {
+                            const key = `${metric.id}|${value.classificationId}`;
+                            const status = value.status || "";
+                            const rowMode = modes[key] || "INCREMENTAL";
+                            const canChooseMode = metric.valueKind === "FLOW";
+                            const canUseHelper = value.canEdit && metric.valueKind !== "BALANCE";
+                            const isDirty =
+                              (values[key] || "").trim() !== (initial[key] || "").trim() ||
+                              modes[key] !== initialModes[key];
+                            const openingDisplay =
+                              value.openingBalanceBase != null
+                                ? Number(value.openingBalanceBase / (metric.displayScale || 1)).toLocaleString("vi-VN", {
+                                    maximumFractionDigits: metric.decimals ?? 2,
+                                  })
+                                : "0";
+                            return (
+                              <tr key={key} className="border-t border-v5-line/50 hover:bg-v5-bg/40">
+                                {valueIndex === 0 && (
+                                  <td rowSpan={metric.values.length} className="w-72 px-3 py-2 align-top">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="text-[12px] font-semibold text-v5-ink">{metric.name}</span>
+                                      {metric.requireConfirm && <Badge variant="warning">Cần kiểm tra</Badge>}
+                                      {metric.valueKind === "BALANCE" && <Badge variant="accent">Số dư</Badge>}
+                                      {metric.entryPeriod !== "DAY" && (
+                                        <Badge variant="outline">
+                                          Kỳ {ENTRY_PERIOD_LABELS[metric.entryPeriod].toLowerCase()}
+                                        </Badge>
+                                      )}
                                     </div>
-                                    {(value.openingBalanceBase == null || value.openingBalanceBase === 0) && (
-                                      <div className="text-[9px] text-v5-gold-ink">
-                                        Chưa có lũy kế trước kỳ — kiểm tra mốc YEAR/OPENING.
-                                      </div>
-                                    )}
-                                  </div>
+                                    <div className="mt-0.5 text-[10px] text-v5-muted">
+                                      {metric.valueKind === "FLOW" ? "Phát sinh / Lũy kế" : "Số dư"}
+                                    </div>
+                                  </td>
                                 )}
-                              </div>
-                              <div className="flex items-center justify-end gap-1">
-                                {canUseHelper && (
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => openHelper(metric, value)}
-                                    title="Tính số phát sinh từ lũy kế"
-                                    className="px-2"
-                                  >
-                                    <Sparkles className="h-3.5 w-3.5" />
-                                  </Button>
-                                )}
-                                {value.enteredByName && (
-                                  <span className="hidden text-[9px] text-v5-muted lg:inline">{value.enteredByName}</span>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </Card>
+                                <td className="px-2 py-2 align-top text-[11px] text-v5-muted">
+                                  {value.label || "Tổng"}
+                                  {canChooseMode && rowMode === "CUMULATIVE" && (
+                                    <span className="ml-1 text-[9px] text-v5-gold-ink">(lũy kế)</span>
+                                  )}
+                                </td>
+                                <td className="px-2 py-2 align-top text-[10px] text-v5-muted">{metric.unitLabel}</td>
+                                <td className="px-2 py-2 align-top">
+                                  <FormattedNumberInput
+                                    value={values[key] ?? ""}
+                                    onValueChange={(raw) => setValues((prev) => ({ ...prev, [key]: raw }))}
+                                    disabled={!value.canEdit || saving}
+                                    onKeyDown={focusNextInput}
+                                    data-entry-input="true"
+                                    placeholder={
+                                      value.canEdit
+                                        ? rowMode === "CUMULATIVE"
+                                          ? "Tổng lũy kế…"
+                                          : canChooseMode
+                                            ? "Số phát sinh…"
+                                            : "Nhập số…"
+                                        : "—"
+                                    }
+                                    className="h-8 w-full rounded border border-v5-line bg-v5-surface px-2 text-right text-[12px] tabular-nums text-v5-ink outline-none focus:border-v5-accent focus:ring-2 focus:ring-v5-accent/10 disabled:bg-v5-bg disabled:text-v5-muted"
+                                  />
+                                  {rowMode === "CUMULATIVE" && canChooseMode && (
+                                    <div className="mt-0.5 text-right text-[9px] text-v5-muted">
+                                      Lũy kế trước:{" "}
+                                      <span className="font-semibold tabular-nums text-v5-ink">{openingDisplay}</span>
+                                      {(value.openingBalanceBase == null || value.openingBalanceBase === 0) && (
+                                        <span className="ml-1 text-v5-gold-ink">· chưa có mốc</span>
+                                      )}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="px-2 py-2 align-top">
+                                  {isDirty ? (
+                                    <Badge variant="warning">Chưa lưu</Badge>
+                                  ) : (
+                                    <Badge variant={statusVariant(status)}>{statusLabel(status)}</Badge>
+                                  )}
+                                  {value.enteredByName && (
+                                    <div className="mt-0.5 hidden text-[9px] text-v5-muted lg:block">
+                                      {value.enteredByName}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="px-2 py-2 text-right align-top">
+                                  {canUseHelper && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openHelper(metric, value)}
+                                      title="Tính số phát sinh từ lũy kế"
+                                      className="rounded p-1 text-v5-muted hover:bg-v5-bg hover:text-v5-accent"
+                                    >
+                                      <Sparkles className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </React.Fragment>
+                      ))}
+                    </React.Fragment>
                   ))}
-                </div>
-              </section>
-            ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
         <aside className="space-y-3">
@@ -845,6 +977,9 @@ export default function V5EntryPage() {
             <Button className="mt-3 w-full" onClick={save} disabled={saving || changedCount === 0}>
               <Save className="h-3.5 w-3.5" /> {saving ? "Đang lưu…" : `Lưu ${changedCount || ""} thay đổi`}
             </Button>
+            <div className="mt-1 text-center text-[9px] text-v5-muted">
+              Enter sang ô kế tiếp · Ctrl+S lưu nhanh
+            </div>
           </Card>
         </aside>
       </div>
