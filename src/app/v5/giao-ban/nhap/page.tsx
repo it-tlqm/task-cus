@@ -64,6 +64,7 @@ interface EntryMetric {
   canConfirm: boolean;
   backdateDays: number;
   entryPeriod: EntryPeriod;
+  period?: { type: EntryPeriod; start: string; end: string; key: string; label: string } | null;
   inputMode?: "INCREMENTAL" | "CUMULATIVE";
   values: EntryValue[];
 }
@@ -139,7 +140,6 @@ function rawFromNumber(value: number): string {
 
 export default function V5EntryPage() {
   const [date, setDate] = useState(todayVnStr());
-  const [entryPeriod, setEntryPeriod] = useState<EntryPeriod>("DAY");
   const [data, setData] = useState<EntryData | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [initial, setInitial] = useState<Record<string, string>>({});
@@ -160,19 +160,50 @@ export default function V5EntryPage() {
   const [helperPreviousDate, setHelperPreviousDate] = useState("");
   const [helperToday, setHelperToday] = useState("");
 
-  const load = useCallback(async (period: EntryPeriod, day: string) => {
+  const load = useCallback(async (day: string) => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/metrics/entries?date=${day}&entryPeriod=${period}`, {
-        cache: "no-store",
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) throw new Error(json.error || "Không tải được số liệu");
-      setData(json);
+      const responses = await Promise.all(
+        ENTRY_PERIODS.map(async (period) => {
+          const res = await fetch(`/api/metrics/entries?date=${day}&entryPeriod=${period}`, {
+            cache: "no-store",
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok || !json.success) throw new Error(json.error || "Không tải được số liệu");
+          return json as EntryData;
+        })
+      );
+
+      const groupMap = new Map<string, EntryGroup>();
+      for (const response of responses) {
+        for (const group of response.groups || []) {
+          let target = groupMap.get(group.id);
+          if (!target) {
+            target = { id: group.id, code: group.code, name: group.name, metrics: [] };
+            groupMap.set(group.id, target);
+          }
+          for (const metric of group.metrics) {
+            target.metrics.push({ ...metric, period: response.period });
+          }
+        }
+      }
+
+      const merged: EntryData = {
+        date: day,
+        selectedDate: day,
+        today: responses[0]?.today || todayVnStr(),
+        isToday: responses.some((response) => response.isToday),
+        entryPeriod: null,
+        period: null,
+        anyEditable: responses.some((response) => response.anyEditable),
+        groups: Array.from(groupMap.values()),
+      };
+      setData(merged);
+
       const next: Record<string, string> = {};
       const nextModes: Record<string, "INCREMENTAL" | "CUMULATIVE"> = {};
       const eligibleKeys: string[] = [];
-      for (const group of json.groups as EntryGroup[]) {
+      for (const group of merged.groups) {
         for (const metric of group.metrics) {
           for (const value of metric.values) {
             const key = `${metric.id}|${value.classificationId}`;
@@ -201,8 +232,8 @@ export default function V5EntryPage() {
   }, []);
 
   useEffect(() => {
-    load(entryPeriod, date);
-  }, [entryPeriod, date, load]);
+    load(date);
+  }, [date, load]);
 
   const allValues = useMemo(
     () => (data?.groups || []).flatMap((group) => group.metrics.flatMap((metric) => metric.values.map((value) => ({ metric, value })))),
@@ -304,13 +335,15 @@ export default function V5EntryPage() {
 
   const save = async () => {
     if (!data) return;
-    const entries: Array<{
-      metricId: string;
-      classificationId: string;
-      entryDate: string;
-      value: string;
-      inputMode: "INCREMENTAL" | "CUMULATIVE";
-    }> = [];
+    const byPeriod = new Map<
+      EntryPeriod,
+      Array<{
+        metricId: string;
+        classificationId: string;
+        value: string;
+        inputMode: "INCREMENTAL" | "CUMULATIVE";
+      }>
+    >();
     for (const group of data.groups) {
       for (const metric of group.metrics) {
         for (const value of metric.values) {
@@ -320,33 +353,38 @@ export default function V5EntryPage() {
           const before = (initial[key] || "").trim();
           const mode = modes[key] || "INCREMENTAL";
           if (current === before && mode === initialModes[key]) continue;
-          entries.push({
+          const list = byPeriod.get(metric.entryPeriod) || [];
+          list.push({
             metricId: metric.id,
             classificationId: value.classificationId,
-            entryDate: data.date,
             value: current,
             inputMode: mode,
           });
+          byPeriod.set(metric.entryPeriod, list);
         }
       }
     }
-    if (entries.length === 0) {
+    if (byPeriod.size === 0) {
       toast.error("Chưa có ô nào thay đổi");
       return;
     }
     setSaving(true);
     try {
-      const res = await fetch("/api/metrics/entries", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ entries, entryPeriod, periodDate: date }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        throw new Error(json?.errors?.[0]?.message || json.error || "Không lưu được số liệu");
+      let saved = 0;
+      for (const [period, entries] of byPeriod) {
+        const res = await fetch("/api/metrics/entries", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ entries, entryPeriod: period, periodDate: date }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.success) {
+          throw new Error(json?.errors?.[0]?.message || json.error || "Không lưu được số liệu");
+        }
+        saved += Number(json.saved || 0);
       }
-      toast.success(`Đã lưu ${json.saved} ô · ${data.period?.label || fmtDate(data.date)}`);
-      await load(entryPeriod, date);
+      toast.success(`Đã lưu ${saved} ô · ${fmtDate(date)}`);
+      await load(date);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Không lưu được số liệu");
     } finally {
@@ -358,18 +396,25 @@ export default function V5EntryPage() {
     if (!data || copying) return;
     setCopying(true);
     try {
-      const prevDate = shiftPeriodAnchor(entryPeriod, date, -1);
-      const res = await fetch(`/api/metrics/entries?date=${prevDate}&entryPeriod=${entryPeriod}`, {
-        cache: "no-store",
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) throw new Error(json.error || "Không tải được số liệu kỳ trước");
+      const prevDate = shiftPeriodAnchor("DAY", date, -1);
+      const responses = await Promise.all(
+        ENTRY_PERIODS.map(async (period) => {
+          const res = await fetch(`/api/metrics/entries?date=${prevDate}&entryPeriod=${period}`, {
+            cache: "no-store",
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok || !json.success) throw new Error(json.error || "Không tải được số liệu kỳ trước");
+          return json as EntryData;
+        })
+      );
 
       const previous = new Map<string, number | null>();
-      for (const group of json.groups as EntryGroup[]) {
-        for (const metric of group.metrics) {
-          for (const value of metric.values) {
-            previous.set(`${metric.id}|${value.classificationId}`, value.enteredValueBase ?? value.valueBase);
+      for (const response of responses) {
+        for (const group of response.groups || []) {
+          for (const metric of group.metrics) {
+            for (const value of metric.values) {
+              previous.set(`${metric.id}|${value.classificationId}`, value.enteredValueBase ?? value.valueBase);
+            }
           }
         }
       }
@@ -455,9 +500,9 @@ export default function V5EntryPage() {
       key,
       label: value.label || metric.name,
       metricName: metric.name,
-      periodType: entryPeriod,
-      periodLabel: data.period?.label || fmtDate(data.date),
-      periodEnd: data.date,
+      periodType: metric.entryPeriod,
+      periodLabel: metric.period?.label || fmtDate(metric.period?.end || data.date),
+      periodEnd: metric.period?.end || data.date,
     });
     setHelperPrevious("");
     setHelperPreviousDate("");
@@ -468,9 +513,9 @@ export default function V5EntryPage() {
       const params = new URLSearchParams({
         metricId: metric.id,
         classificationId: value.classificationId,
-        asOf: data.date,
+        asOf: metric.period?.end || data.date,
       });
-      if (entryPeriod !== "DAY") params.set("entryPeriod", entryPeriod);
+      if (metric.entryPeriod !== "DAY") params.set("entryPeriod", metric.entryPeriod);
       const res = await fetch(`/api/metrics/entries/cumulative?${params.toString()}`, { cache: "no-store" });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || "Không lấy được lũy kế kỳ trước");
@@ -579,7 +624,7 @@ export default function V5EntryPage() {
             variant="outline"
             size="icon"
             onClick={() => {
-              if (guardUnsaved()) load(entryPeriod, date);
+              if (guardUnsaved()) load(date);
             }}
             aria-label="Làm mới"
           >
@@ -601,37 +646,15 @@ export default function V5EntryPage() {
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-v5-accent/20 bg-v5-accent-soft px-3 py-2 text-[11px] text-v5-ink">
         <CalendarDays className="h-4 w-4 text-v5-accent" />
         <span>
-          Đang nhập theo <b>{ENTRY_PERIOD_LABELS[entryPeriod]}</b>
-          {data?.period ? (
-            <>
-              {" "}· <b>{data.period.label}</b> · lưu tại {fmtDate(data.period.end)}
-            </>
-          ) : null}
+          Đang nhập theo <b>kỳ riêng của từng chỉ tiêu</b> · Ngày neo <b>{fmtDate(date)}</b>
           {" "}· Kiểu <b>{globalMode === "CUMULATIVE" ? "Lũy kế" : "Phát sinh"}</b>
         </span>
         <span className="text-v5-muted">
-          Chỉ hiện chỉ tiêu được cấu hình nhập theo kỳ này. Đổi kỳ ở nút bên dưới nếu cần nhập chỉ tiêu khác.
+          Mỗi dòng tự lưu tại ngày cuối kỳ tương ứng (Ngày/Tuần/Tháng/Quý/Năm) — xem cột Kỳ nhập. Không cần chuyển kỳ.
         </span>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-v5-line pb-2">
-        <div className="flex items-center gap-1 rounded-md border border-v5-line bg-v5-surface p-0.5">
-          <span className="px-1.5 text-[10px] font-semibold uppercase tracking-wide text-v5-muted">Kỳ nhập</span>
-          {ENTRY_PERIODS.map((period) => (
-            <button
-              key={period}
-              type="button"
-              onClick={() => {
-                if (guardUnsaved()) setEntryPeriod(period);
-              }}
-              className={`rounded px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
-                entryPeriod === period ? "bg-v5-accent text-white" : "text-v5-muted hover:text-v5-ink"
-              }`}
-            >
-              {ENTRY_PERIOD_LABELS[period]}
-            </button>
-          ))}
-        </div>
+      <div className="flex flex-wrap items-center justify-end gap-3 border-b border-v5-line pb-2">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1 rounded-md border border-v5-line bg-v5-surface px-1 py-0.5">
             <span className="px-1 text-[10px] font-medium text-v5-muted">Kiểu nhập</span>
@@ -668,7 +691,7 @@ export default function V5EntryPage() {
             <button
               type="button"
               onClick={() => {
-                const next = shiftPeriodAnchor(entryPeriod, date, -1);
+                const next = shiftPeriodAnchor("DAY", date, -1);
                 if (guardUnsaved()) setDate(next);
               }}
               className="p-1.5 text-v5-muted hover:text-v5-ink"
@@ -689,21 +712,17 @@ export default function V5EntryPage() {
             <button
               type="button"
               onClick={() => {
-                const next = shiftPeriodAnchor(entryPeriod, date, 1);
+                const next = shiftPeriodAnchor("DAY", date, 1);
                 if (guardUnsaved()) setDate(next);
               }}
-              disabled={shiftPeriodAnchor(entryPeriod, date, 1) > (data?.today || todayVnStr())}
+              disabled={shiftPeriodAnchor("DAY", date, 1) > (data?.today || todayVnStr())}
               className="p-1.5 text-v5-muted hover:text-v5-ink disabled:opacity-30"
               aria-label="Kỳ sau"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
-          {data?.period && (
-            <Badge variant="accent">
-              {data.period.label} · lưu tại {fmtDate(data.period.end)}
-            </Badge>
-          )}
+          <Badge variant="accent">Ngày neo {fmtDate(date)}</Badge>
         </div>
       </div>
 
@@ -922,6 +941,11 @@ export default function V5EntryPage() {
                                 <td className="px-2 py-2 align-top text-[10px] text-v5-muted">{metric.unitLabel}</td>
                                 <td className="px-2 py-2 align-top">
                                   <Badge variant="outline">{ENTRY_PERIOD_LABELS[metric.entryPeriod]}</Badge>
+                                  {metric.period && (
+                                    <div className="mt-0.5 whitespace-nowrap text-[9px] text-v5-muted">
+                                      lưu {fmtDate(metric.period.end)}
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="px-2 py-2 align-top">
                                   <FormattedNumberInput
@@ -1009,9 +1033,9 @@ export default function V5EntryPage() {
             </div>
             <div className="mt-3 rounded-md border border-v5-gold/50 bg-v5-gold-soft p-2 text-[10px] text-v5-gold-ink">
               <div className="flex items-center gap-1 font-semibold">
-                <CalendarDays className="h-3 w-3" /> {data?.period?.label || "Kỳ hiện tại"}
+                <CalendarDays className="h-3 w-3" /> Ngày neo {fmtDate(date)}
               </div>
-              <div className="mt-1">Số liệu lưu tại ngày cuối kỳ. Có thể nhập trước khi kỳ kết thúc.</div>
+              <div className="mt-1">Mỗi chỉ tiêu lưu tại ngày cuối kỳ tương ứng — xem cột Kỳ nhập.</div>
             </div>
             <Button className="mt-3 w-full" onClick={save} disabled={saving || changedCount === 0}>
               <Save className="h-3.5 w-3.5" /> {saving ? "Đang lưu…" : `Lưu ${changedCount || ""} thay đổi`}
