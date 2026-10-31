@@ -35,7 +35,7 @@ import {
   UserCheck,
   X,
 } from "lucide-react";
-import { usePermissions } from "@/hooks/usePermissions";
+import { canDo, usePermissions, type ClientSessionUser } from "@/hooks/usePermissions";
 import NotificationQuickView from "@/components/notifications/NotificationQuickView";
 import CommandPalette from "@/components/layout/CommandPalette";
 import { cn } from "@/lib/utils";
@@ -46,6 +46,8 @@ type NavItem = {
   href: string;
   icon: React.ElementType;
   exact?: boolean;
+  /** Mã quyền cần có (một trong các mã là đủ). Không khai báo = mọi người đều thấy. */
+  permissions?: string[];
 };
 
 const NAV_SECTIONS: Array<{ label: string; items: NavItem[] }> = [
@@ -53,17 +55,17 @@ const NAV_SECTIONS: Array<{ label: string; items: NavItem[] }> = [
     label: "Điều hành",
     items: [
       { label: "Tổng quan", href: "/", icon: LayoutDashboard, exact: true },
-      { label: "Giao ban", href: "/v5/giao-ban", icon: FileBarChart2, exact: true },
+      { label: "Giao ban", href: "/v5/giao-ban", icon: FileBarChart2, exact: true, permissions: ["reports.view"] },
       { label: "Nhập số liệu", href: "/v5/giao-ban/nhap", icon: PlusSquare },
     ],
   },
   {
     label: "Công việc",
     items: [
-      { label: "Kế hoạch", href: "/plans", icon: CalendarDays },
+      { label: "Kế hoạch", href: "/plans", icon: CalendarDays, permissions: ["plans.view"] },
       { label: "Việc của tôi", href: "/my-work", icon: UserCheck },
-      { label: "Giao việc", href: "/tasks", icon: ClipboardList },
-      { label: "Duyệt & xác nhận", href: "/approvals", icon: CheckCheck },
+      { label: "Giao việc", href: "/tasks", icon: ClipboardList, permissions: ["tasks.assign"] },
+      { label: "Duyệt & xác nhận", href: "/approvals", icon: CheckCheck, permissions: ["plans.approve"] },
     ],
   },
   {
@@ -74,22 +76,22 @@ const NAV_SECTIONS: Array<{ label: string; items: NavItem[] }> = [
     { label: "Chấm công", href: "/attendance", icon: CalendarCheck2 },
       { label: "Nhật ký ca trực", href: "/routine", icon: BookOpenCheck },
       { label: "Nghỉ phép", href: "/leaves", icon: CalendarOff },
-      { label: "Báo cáo", href: "/reports", icon: FileText },
-      { label: "Kết quả tháng", href: "/monthly-results", icon: PieChart },
+      { label: "Báo cáo", href: "/reports", icon: FileText, permissions: ["reports.view"] },
+      { label: "Kết quả tháng", href: "/monthly-results", icon: PieChart, permissions: ["reports.view"] },
     ],
   },
   {
     label: "Quản trị",
     items: [
-      { label: "Tổng quan quản trị", href: "/admin", icon: ShieldCheck },
-      { label: "Tổ chức", href: "/admin/organization", icon: Building2 },
-      { label: "Phân quyền", href: "/admin/permissions", icon: ShieldCheck },
-      { label: "Danh mục & sản phẩm", href: "/admin/catalog", icon: FolderKanban },
-      { label: "Biểu mẫu", href: "/admin/forms", icon: FileCog },
-      { label: "Phản hồi", href: "/admin/feedback", icon: ListChecks },
-      { label: "Giám sát", href: "/admin/supervisions", icon: UserCheck },
-      { label: "Nhật ký hệ thống", href: "/admin/audit", icon: FileText },
-      { label: "Cấu hình hệ thống", href: "/admin/system", icon: Settings2 },
+      { label: "Tổng quan quản trị", href: "/admin", icon: ShieldCheck, permissions: ["org.manage", "users.manage", "catalog.manage", "audit.view", "system.config"] },
+      { label: "Tổ chức", href: "/admin/organization", icon: Building2, permissions: ["org.manage"] },
+      { label: "Phân quyền", href: "/admin/permissions", icon: ShieldCheck, permissions: ["users.manage"] },
+      { label: "Danh mục & sản phẩm", href: "/admin/catalog", icon: FolderKanban, permissions: ["catalog.manage"] },
+      { label: "Biểu mẫu", href: "/admin/forms", icon: FileCog, permissions: ["form.manage"] },
+      { label: "Phản hồi", href: "/admin/feedback", icon: ListChecks, permissions: ["users.manage", "system.config"] },
+      { label: "Giám sát", href: "/admin/supervisions", icon: UserCheck, permissions: ["plans.approve"] },
+      { label: "Nhật ký hệ thống", href: "/admin/audit", icon: FileText, permissions: ["audit.view"] },
+      { label: "Cấu hình hệ thống", href: "/admin/system", icon: Settings2, permissions: ["system.config"] },
     ],
   },
   {
@@ -139,17 +141,23 @@ function isActivePath(pathname: string, href: string, exact?: boolean): boolean 
 function SidebarNav({
   pathname,
   onNavigate,
-  role,
+  user,
 }: {
   pathname: string;
   onNavigate?: () => void;
-  role?: string;
+  user: ClientSessionUser | null | undefined;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   return (
     <nav className="min-h-0 flex-1 overflow-y-auto px-2.5 py-3">
       {NAV_SECTIONS.map((section) => {
         const isCollapsed = !!collapsed[section.label];
+        const items = section.items.filter((item) => {
+          if (item.href === "/routine" && user?.role === "UNIT_LEADER") return false;
+          if (!item.permissions?.length) return true;
+          return item.permissions.some((permission) => canDo(user ?? null, permission));
+        });
+        if (items.length === 0) return null;
         return (
           <div key={section.label} className="mb-2.5">
             <button
@@ -163,9 +171,7 @@ function SidebarNav({
             </button>
             {!isCollapsed && (
               <div className="mt-0.5 space-y-0.5">
-                {section.items
-                  .filter((item) => !(item.href === "/routine" && role === "UNIT_LEADER"))
-                  .map((item) => {
+                {items.map((item) => {
                   const Icon = item.icon;
                   const active = isActivePath(pathname, item.href, item.exact);
                   return (
@@ -293,7 +299,7 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
     <div className="v5-shell min-h-screen bg-v5-bg text-v5-ink">
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col border-r border-v5-line bg-v5-surface lg:flex">
         <BrandBlock />
-        <SidebarNav pathname={pathname} role={user?.role} />
+        <SidebarNav pathname={pathname} user={user} />
         <UserCard user={user} />
       </aside>
 
@@ -320,7 +326,7 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
             <SidebarNav
               pathname={pathname}
               onNavigate={() => setMobileOpen(false)}
-              role={user?.role}
+              user={user}
             />
             <UserCard user={user} />
           </aside>
