@@ -314,12 +314,14 @@ export function MetricTable({
   columns,
   rows,
   emptyText,
+  firstColumnLabel = "Nội dung",
 }: {
   title: string;
   description?: string;
   columns: TableColumn[];
   rows: TableRow[];
   emptyText?: string;
+  firstColumnLabel?: string;
 }) {
   return (
     <Card className="overflow-hidden">
@@ -331,7 +333,7 @@ export function MetricTable({
         <table className="w-full min-w-[520px] border-collapse text-left">
           <thead>
             <tr className="border-b border-v5-line bg-v5-bg/60 text-[10px] uppercase tracking-wide text-v5-muted">
-              <th className="px-3 py-1.5 font-semibold">Nội dung</th>
+              <th className="px-3 py-1.5 font-semibold">{firstColumnLabel}</th>
               {columns.map((column) => (
                 <th
                   key={column.key}
@@ -836,13 +838,12 @@ const KSBL_ALL_CODES = [
 export function KsblDashboard({ groups }: { groups: SummaryGroup[] }) {
   const map = buildMetricMap(groups);
   const bg = map.get("KS_BG");
-  const vphc = map.get("KS_VPHC");
   const ph = map.get("KS_PH");
   const phat = map.get("KS_PHAT");
 
   const cards = [
     { code: "KS_BG", label: "Tổng bắt giữ", metric: bg },
-    { code: "KS_VPHC", label: "Chủ trì xử lý VPHC", metric: vphc },
+    { code: "KS_HS", label: "Chủ trì xử lý hình sự", metric: map.get("KS_HS") },
     { code: "KS_PH", label: "Phối hợp bắt giữ", metric: ph },
     { code: "KS_PHAT", label: "Tiền phạt VPHC", metric: phat },
   ].map((item) => {
@@ -1035,7 +1036,20 @@ export function KtstqDashboard({ groups }: { groups: SummaryGroup[] }) {
     };
   });
 
-  const codes = ["KT_CUOC", "KT_QD", "KT_TB", "KT_QD_AN", "KT_TIEN_AN", "KT_TIEN_CN", "KT_QD_XP", "KT_TIEN_XP"];
+  const summaryRow: TableRow = {
+    key: "2026",
+    label: "2026",
+    values: [
+      "Tất cả",
+      fmtCount(map.get("KT_CUOC")?.cols.year),
+      fmtCount(map.get("KT_QD")?.cols.year),
+      fmtCount(map.get("KT_QD_AN")?.cols.year),
+      fmtCount(map.get("KT_TIEN_AN")?.cols.year),
+      fmtCount(map.get("KT_TIEN_CN")?.cols.year),
+      fmtCount(map.get("KT_QD_XP")?.cols.year),
+      fmtCount(map.get("KT_TIEN_XP")?.cols.year),
+    ],
+  };
 
   return (
     <div className="space-y-3">
@@ -1046,17 +1060,20 @@ export function KtstqDashboard({ groups }: { groups: SummaryGroup[] }) {
       </div>
 
       <MetricTable
-        title="Bảng số liệu KTSTQ năm"
-        description="Theo tuần, tháng và lũy kế năm"
+        title="Bảng số liệu KTSTQ năm 2026"
+        description="Tổng hợp theo loại hình"
+        firstColumnLabel="Năm"
         columns={[
-          { key: "week", label: "Tuần", align: "right" },
-          { key: "month", label: "Tháng", align: "right" },
-          { key: "year", label: "Lũy kế năm", align: "right" },
+          { key: "type", label: "Loại hình" },
+          { key: "cuoc", label: "Số cuộc", align: "right" },
+          { key: "qd", label: "QĐ KTSTQ", align: "right" },
+          { key: "qdan", label: "QĐ ấn định thuế", align: "right" },
+          { key: "tienan", label: "Số tiền ấn định", align: "right" },
+          { key: "tiencn", label: "Tiền chậm nộp", align: "right" },
+          { key: "qdxp", label: "QĐ xử phạt", align: "right" },
+          { key: "tienxp", label: "Tiền phạt", align: "right" },
         ]}
-        rows={codes
-          .map((code) => map.get(code))
-          .filter((metric): metric is SummaryMetric => Boolean(metric))
-          .map((metric) => metricRow(metric))}
+        rows={[summaryRow]}
       />
     </div>
   );
