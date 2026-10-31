@@ -239,15 +239,14 @@ export default function CauHinhSoLieuPage() {
     validTo: "",
   });
   const [assignConfirmOpen, setAssignConfirmOpen] = useState(false);
-  const [quickAssign, setQuickAssign] = useState<Record<string, { enter: string; confirm: string }>>({});
+  const [quickAssign, setQuickAssign] = useState<Record<string, { enter: string[] }>>({});
 
   useEffect(() => {
-    const next: Record<string, { enter: string; confirm: string }> = {};
+    const next: Record<string, { enter: string[] }> = {};
     for (const a of cfg?.assignments || []) {
       if (!a.active || !a.groupId || a.metricId) continue;
-      const current = next[a.groupId] || { enter: "", confirm: "" };
-      if (a.canEnter) current.enter = a.personId;
-      if (a.canConfirm) current.confirm = a.personId;
+      const current = next[a.groupId] || { enter: [] };
+      if (a.canEnter && !current.enter.includes(a.personId)) current.enter.push(a.personId);
       next[a.groupId] = current;
     }
     setQuickAssign(next);
@@ -1058,10 +1057,10 @@ export default function CauHinhSoLieuPage() {
             <div className="rounded-lg border border-v5-accent/20 bg-v5-accent-soft/40 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[12px] font-bold text-v5-ink">Phân công nhanh theo nhóm</span>
-                <span className="text-[11px] text-v5-muted">6 nhóm · chọn 1 người nhập</span>
+                <span className="text-[11px] text-v5-muted">6 nhóm · chọn một hoặc nhiều người nhập</span>
               </div>
               <p className="mt-1 text-[11px] text-v5-muted">
-                Chỉ cần chọn người cho từng nhóm. Phân công chi tiết theo từng chỉ tiêu nằm trong mục Nâng cao bên dưới.
+                Chọn một hoặc nhiều người cho từng nhóm. Phân công chi tiết theo từng chỉ tiêu nằm trong mục Nâng cao bên dưới.
               </p>
               <div className="mt-2 overflow-x-auto">
                 <table className="w-full min-w-[760px] text-[12px]">
@@ -1074,41 +1073,65 @@ export default function CauHinhSoLieuPage() {
                   </thead>
                   <tbody>
                     {groups.map((g: any) => {
-                      const row = quickAssign[g.id] || { enter: "", confirm: "" };
+                      const row = quickAssign[g.id] || { enter: [] };
+                      const selectedNames = (cfg?.people || [])
+                        .filter((person: any) => row.enter.includes(person.id))
+                        .map((person: any) => person.fullName);
                       return (
                         <tr key={g.id} className="border-b border-v5-line/20">
                           <td className="px-2 py-1.5 font-medium text-v5-ink">{g.name}</td>
                           <td className="px-2 py-1.5">
-                            <select
-                              value={row.enter}
-                              onChange={(e) =>
-                                setQuickAssign((prev) => ({
-                                  ...prev,
-                                  [g.id]: { ...row, enter: e.target.value },
-                                }))
-                              }
-                              className="h-8 w-full rounded border border-v5-line bg-v5-surface px-2 text-[12px]"
-                            >
-                              <option value="">— chọn người nhập —</option>
-                              {(cfg?.people || []).map((person: any) => (
-                                <option key={person.id} value={person.id}>
-                                  {person.code ? `${person.code} — ` : ""}
-                                  {person.fullName}
-                                </option>
-                              ))}
-                            </select>
+                            <details className="relative">
+                              <summary className="flex h-8 cursor-pointer list-none items-center justify-between gap-2 rounded border border-v5-line bg-v5-surface px-2 text-[12px] text-v5-ink">
+                                <span className="truncate">
+                                  {selectedNames.length === 0
+                                    ? "— chọn người nhập —"
+                                    : `${selectedNames.length} người: ${selectedNames.slice(0, 2).join(", ")}${selectedNames.length > 2 ? "…" : ""}`}
+                                </span>
+                                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-v5-muted" />
+                              </summary>
+                              <div className="absolute left-0 z-30 mt-1 max-h-64 w-full min-w-[300px] overflow-y-auto rounded-lg border border-v5-line bg-v5-surface p-1 shadow-lg">
+                                {(cfg?.people || []).map((person: any) => {
+                                  const checked = row.enter.includes(person.id);
+                                  return (
+                                    <label
+                                      key={person.id}
+                                      className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-[12px] hover:bg-v5-bg"
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={(event) => {
+                                          setQuickAssign((prev) => {
+                                            const current = prev[g.id] || { enter: [] };
+                                            const nextIds = event.target.checked
+                                              ? Array.from(new Set([...current.enter, person.id]))
+                                              : current.enter.filter((id) => id !== person.id);
+                                            return { ...prev, [g.id]: { enter: nextIds } };
+                                          });
+                                        }}
+                                      />
+                                      <span className="truncate">
+                                        {person.code ? `${person.code} — ` : ""}
+                                        {person.fullName}
+                                      </span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </details>
                           </td>
                           <td className="px-2 py-1.5 text-right">
                             <button
                               type="button"
-                              disabled={!row.enter || busy === "assignment.assign_group"}
+                              disabled={row.enter.length === 0 || busy === "assignment.assign_group"}
                               onClick={() =>
                                 post(
                                   "assignment",
                                   "assign_group",
                                   {
                                     groupId: g.id,
-                                    enterPersonId: row.enter,
+                                    enterPersonIds: row.enter,
                                   },
                                   `Đã phân công nhóm ${g.name}`
                                 )
