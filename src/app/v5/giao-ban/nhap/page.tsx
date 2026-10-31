@@ -150,7 +150,7 @@ export default function V5EntryPage() {
   const [saving, setSaving] = useState(false);
   const [copying, setCopying] = useState(false);
   const [onlyTodo, setOnlyTodo] = useState(false);
-  const [keyOnly, setKeyOnly] = useState(true);
+  const [keyOnly, setKeyOnly] = useState(false);
   const [search, setSearch] = useState("");
   const [activeGroup, setActiveGroup] = useState<string>("ALL");
   const [helper, setHelper] = useState<HelperState | null>(null);
@@ -537,6 +537,21 @@ export default function V5EntryPage() {
     [groups, activeGroup]
   );
 
+  const visibleValues = useMemo(
+    () =>
+      visibleGroups.flatMap((group) =>
+        group.metrics.flatMap((metric) =>
+          metric.values.map((value) => ({ metric, value }))
+        )
+      ),
+    [visibleGroups]
+  );
+  const visibleTotal = visibleValues.length;
+  const visibleFilled = visibleValues.filter(({ metric, value }) => {
+    const raw = values[`${metric.id}|${value.classificationId}`] || "";
+    return raw.trim() !== "";
+  }).length;
+
   return (
     <div className="space-y-3 pb-24 lg:pb-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
@@ -583,8 +598,25 @@ export default function V5EntryPage() {
         </div>
       </header>
 
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-v5-accent/20 bg-v5-accent-soft px-3 py-2 text-[11px] text-v5-ink">
+        <CalendarDays className="h-4 w-4 text-v5-accent" />
+        <span>
+          Đang nhập theo <b>{ENTRY_PERIOD_LABELS[entryPeriod]}</b>
+          {data?.period ? (
+            <>
+              {" "}· <b>{data.period.label}</b> · lưu tại {fmtDate(data.period.end)}
+            </>
+          ) : null}
+          {" "}· Kiểu <b>{globalMode === "CUMULATIVE" ? "Lũy kế" : "Phát sinh"}</b>
+        </span>
+        <span className="text-v5-muted">
+          Chỉ hiện chỉ tiêu được cấu hình nhập theo kỳ này. Đổi kỳ ở nút bên dưới nếu cần nhập chỉ tiêu khác.
+        </span>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-v5-line pb-2">
-        <div className="flex rounded-md border border-v5-line bg-v5-surface p-0.5">
+        <div className="flex items-center gap-1 rounded-md border border-v5-line bg-v5-surface p-0.5">
+          <span className="px-1.5 text-[10px] font-semibold uppercase tracking-wide text-v5-muted">Kỳ nhập</span>
           {ENTRY_PERIODS.map((period) => (
             <button
               key={period}
@@ -758,7 +790,10 @@ export default function V5EntryPage() {
                 />
               </div>
               <span className="shrink-0 text-[11px] text-v5-muted">
-                Đã nhập {filled}/{total} ô
+                Đã nhập {visibleFilled}/{visibleTotal} ô
+                {visibleTotal !== total && (
+                  <span className="ml-1 text-[10px]">· tổng {filled}/{total}</span>
+                )}
               </span>
             </div>
           </div>
@@ -827,6 +862,7 @@ export default function V5EntryPage() {
                     <th className="px-3 py-2 font-semibold">Chỉ tiêu</th>
                     <th className="px-2 py-2 font-semibold">Phân loại</th>
                     <th className="w-16 px-2 py-2 font-semibold">Đơn vị</th>
+                    <th className="w-20 px-2 py-2 font-semibold">Kỳ nhập</th>
                     <th className="w-44 px-2 py-2 text-right font-semibold">Giá trị</th>
                     <th className="w-24 px-2 py-2 font-semibold">Trạng thái</th>
                     <th className="w-10 px-2 py-2" />
@@ -836,7 +872,7 @@ export default function V5EntryPage() {
                   {visibleGroups.map((group) => (
                     <React.Fragment key={group.id}>
                       <tr className="bg-v5-bg/50">
-                        <td colSpan={6} className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wide text-v5-muted">
+                        <td colSpan={7} className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wide text-v5-muted">
                           {group.name}
                           <span className="ml-1 font-normal normal-case">· {group.metrics.length} chỉ tiêu</span>
                         </td>
@@ -884,6 +920,9 @@ export default function V5EntryPage() {
                                   )}
                                 </td>
                                 <td className="px-2 py-2 align-top text-[10px] text-v5-muted">{metric.unitLabel}</td>
+                                <td className="px-2 py-2 align-top">
+                                  <Badge variant="outline">{ENTRY_PERIOD_LABELS[metric.entryPeriod]}</Badge>
+                                </td>
                                 <td className="px-2 py-2 align-top">
                                   <FormattedNumberInput
                                     value={values[key] ?? ""}
