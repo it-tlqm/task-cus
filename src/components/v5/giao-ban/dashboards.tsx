@@ -88,6 +88,12 @@ export interface SummaryData {
   };
   groups?: SummaryGroup[];
   comparison?: { rows?: ComparisonRow[] };
+  dataQuality?: {
+    demoPresent?: boolean;
+    demoEntries?: number;
+    demoBaselines?: number;
+    demoTargets?: number;
+  };
 }
 
 export type PeriodKey = "week" | "month" | "quarter" | "year";
@@ -714,6 +720,49 @@ export function KimNgachDashboard({
 
   const detailCodes = ["XNK_TK", "XNK_USD", "GS_TK", "GS_USD", "CDB_TK", "CDB_USD", "DN_PS"];
 
+  const detailRows: TableRow[] = detailCodes
+    .map((code) => map.get(code))
+    .filter((metric): metric is SummaryMetric => Boolean(metric))
+    .map((metric) => {
+      const row = rowOf(comparison, metric.code);
+      const percent = row?.samePeriodLastYear?.percent;
+      return {
+        key: metric.code,
+        label: metric.name,
+        values: [
+          fmtValue(metric, metric.cols.week),
+          fmtValue(metric, metric.cols.month),
+          fmtValue(metric, metric.cols.year),
+          fmtValue(metric, row?.samePeriodLastYear?.value),
+          changeText(percent),
+        ],
+        tones: [undefined, undefined, undefined, "muted" as const, changeTone(percent)],
+      };
+    });
+
+  const sumNullable = (a: number | null | undefined, b: number | null | undefined) =>
+    a === null || a === undefined ? (b ?? null) : b === null || b === undefined ? a : a + b;
+  const totalMonth = sumNullable(xnkUsd?.cols.month, gsUsd?.cols.month);
+  const totalYear = sumNullable(xnkUsd?.cols.year, gsUsd?.cols.year);
+  const totalLastYear = sumNullable(
+    rowOf(comparison, "XNK_USD")?.samePeriodLastYear?.value,
+    rowOf(comparison, "GS_USD")?.samePeriodLastYear?.value,
+  );
+  const totalPercent =
+    totalLastYear && totalYear !== null ? ((totalYear - totalLastYear) / totalLastYear) * 100 : null;
+  detailRows.push({
+    key: "TOTAL_USD",
+    label: "Tổng kim ngạch (XNK + giám sát)",
+    values: [
+      fmtValue(xnkUsd, totalUsd),
+      fmtValue(xnkUsd, totalMonth),
+      fmtValue(xnkUsd, totalYear),
+      fmtValue(xnkUsd, totalLastYear),
+      changeText(totalPercent),
+    ],
+    tones: [undefined, undefined, undefined, "muted", changeTone(totalPercent)],
+  });
+
   return (
     <div className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
@@ -744,25 +793,7 @@ export function KimNgachDashboard({
           { key: "lastYear", label: "Cùng kỳ 2025", align: "right" },
           { key: "change", label: "Tăng/giảm", align: "right" },
         ]}
-        rows={detailCodes
-          .map((code) => map.get(code))
-          .filter((metric): metric is SummaryMetric => Boolean(metric))
-          .map((metric) => {
-            const row = rowOf(comparison, metric.code);
-            const percent = row?.samePeriodLastYear?.percent;
-            return {
-              key: metric.code,
-              label: metric.name,
-              values: [
-                fmtValue(metric, metric.cols.week),
-                fmtValue(metric, metric.cols.month),
-                fmtValue(metric, metric.cols.year),
-                fmtValue(metric, row?.samePeriodLastYear?.value),
-                changeText(percent),
-              ],
-              tones: [undefined, undefined, undefined, "muted" as const, changeTone(percent)],
-            };
-          })}
+        rows={detailRows}
       />
     </div>
   );
@@ -810,33 +841,48 @@ export function KsblDashboard({ groups }: { groups: SummaryGroup[] }) {
   const phat = map.get("KS_PHAT");
 
   const cards = [
-    { label: "Tổng bắt giữ", value: fmtValue(bg, bg?.cols.week), hint: `Lũy kế năm: ${fmtValue(bg, bg?.cols.year)}` },
-    { label: "Chủ trì xử lý VPHC", value: fmtValue(vphc, vphc?.cols.week), hint: `Lũy kế năm: ${fmtValue(vphc, vphc?.cols.year)}` },
-    { label: "Phối hợp bắt giữ", value: fmtValue(ph, ph?.cols.week), hint: `Lũy kế năm: ${fmtValue(ph, ph?.cols.year)}` },
-    { label: "Tiền phạt VPHC", value: fmtValue(phat, phat?.cols.week), hint: `Lũy kế năm: ${fmtValue(phat, phat?.cols.year)}` },
-  ];
+    { code: "KS_BG", label: "Tổng bắt giữ", metric: bg },
+    { code: "KS_VPHC", label: "Chủ trì xử lý VPHC", metric: vphc },
+    { code: "KS_PH", label: "Phối hợp bắt giữ", metric: ph },
+    { code: "KS_PHAT", label: "Tiền phạt VPHC", metric: phat },
+  ].map((item) => {
+    const target = item.metric?.targets?.[0];
+    return {
+      ...item,
+      value: fmtValue(item.metric, item.metric?.cols.year),
+      percent: effectivePercent(target, item.metric?.cols.year),
+      hint: `Tuần: ${fmtValue(item.metric, item.metric?.cols.week)} · Tháng: ${fmtValue(item.metric, item.metric?.cols.month)}`,
+    };
+  });
 
-  const chartData = KSBL_COUNT_CODES.map((code) => map.get(code))
+  const chartData = KSBL_ALL_CODES.map((code) => map.get(code))
     .filter((metric): metric is SummaryMetric => Boolean(metric))
-    .map((metric) => ({
-      name: metric.name.length > 16 ? `${metric.name.slice(0, 15)}…` : metric.name,
-      value: metric.cols.year ?? null,
-      tone: "accent" as const,
-    }));
+    .filter((metric) => (metric.targets || []).length > 0)
+    .map((metric) => {
+      const target = metric.targets?.[0];
+      const percent = effectivePercent(target, metric.cols.year);
+      return {
+        name: metric.name.length > 16 ? `${metric.name.slice(0, 15)}…` : metric.name,
+        value: percent,
+        tone: percent !== null && percent >= 100 ? ("success" as const) : ("accent" as const),
+      };
+    });
 
   return (
     <div className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map((card) => (
-          <KpiCard key={card.label} label={card.label} value={card.value} hint={card.hint} icon={ShieldAlert} />
+          <KpiCard key={card.label} label={card.label} value={card.value} hint={card.hint} percent={card.percent} icon={ShieldAlert} />
         ))}
       </div>
 
       <div className="grid gap-3 xl:grid-cols-[1.5fr_1fr]">
         <SimpleBarChart
-          title="Kết quả nghiệp vụ KSBL — lũy kế năm"
-          description="Số vụ, cuộc, lượt, hồ sơ (không gồm tiền phạt)"
+          title="Tỷ lệ hoàn thành chỉ tiêu KSBL (%)"
+          description="So với chỉ tiêu năm được giao"
           data={chartData}
+          formatter={(value) => value.toLocaleString("vi-VN", { maximumFractionDigits: 1 })}
+          valueSuffix="%"
           height={250}
         />
         <Card className="p-3">
@@ -873,10 +919,10 @@ export function KsblDashboard({ groups }: { groups: SummaryGroup[] }) {
         title="Chi tiết kết quả nghiệp vụ"
         description="Theo tuần, tháng, lũy kế năm và tỷ lệ hoàn thành chỉ tiêu"
         columns={[
+          { key: "target", label: "KH năm", align: "right" },
           { key: "week", label: "Tuần", align: "right" },
           { key: "month", label: "Tháng", align: "right" },
           { key: "year", label: "Lũy kế năm", align: "right" },
-          { key: "target", label: "Chỉ tiêu năm", align: "right" },
           { key: "percent", label: "% hoàn thành", align: "right" },
         ]}
         rows={KSBL_ALL_CODES.map((code) => map.get(code))
@@ -888,13 +934,13 @@ export function KsblDashboard({ groups }: { groups: SummaryGroup[] }) {
               key: metric.code,
               label: metric.name,
               values: [
+                target ? fmtValue(metric, target.targetValue) : "—",
                 fmtValue(metric, metric.cols.week),
                 fmtValue(metric, metric.cols.month),
                 fmtValue(metric, metric.cols.year),
-                target ? fmtValue(metric, target.targetValue) : "—",
                 percent != null ? fmtPercent(percent) : "—",
               ],
-              tones: [undefined, undefined, undefined, "muted" as const, percent != null && percent >= 100 ? ("up" as const) : undefined],
+              tones: ["muted" as const, undefined, undefined, undefined, percent != null && percent >= 100 ? ("up" as const) : undefined],
             };
           })}
       />
@@ -917,6 +963,25 @@ export function OtherDashboard({ groups }: { groups: SummaryGroup[] }) {
       .filter((metric): metric is SummaryMetric => Boolean(metric))
       .map((metric) => metricRow(metric));
 
+  const qlrrRows: TableRow[] = qlrr
+    .map((code) => map.get(code))
+    .filter((metric): metric is SummaryMetric => Boolean(metric))
+    .map((metric) => {
+      const target = metric.targets?.[0];
+      const percent = effectivePercent(target, metric.cols.year);
+      return {
+        key: metric.code,
+        label: metric.name,
+        values: [
+          fmtValue(metric, metric.cols.week),
+          fmtValue(metric, metric.cols.month),
+          fmtValue(metric, metric.cols.year),
+          percent != null ? fmtPercent(percent) : "—",
+        ],
+        tones: [undefined, undefined, undefined, percent != null && percent >= 100 ? ("up" as const) : undefined],
+      };
+    });
+
   return (
     <div className="grid gap-3 xl:grid-cols-2">
       <MetricTable
@@ -926,8 +991,9 @@ export function OtherDashboard({ groups }: { groups: SummaryGroup[] }) {
           { key: "week", label: "Tuần", align: "right" },
           { key: "month", label: "Tháng", align: "right" },
           { key: "year", label: "Lũy kế năm", align: "right" },
+          { key: "percent", label: "% KH", align: "right" },
         ]}
-        rows={rows(qlrr)}
+        rows={qlrrRows}
       />
       <MetricTable
         title="Tham vấn trước Hải quan"
@@ -964,8 +1030,8 @@ export function KtstqDashboard({ groups }: { groups: SummaryGroup[] }) {
     const metric = map.get(item.code);
     return {
       ...item,
-      value: fmtValue(metric, metric?.cols.week),
-      hint: `Lũy kế năm: ${fmtValue(metric, metric?.cols.year)}`,
+      value: fmtValue(metric, metric?.cols.year),
+      hint: `Tuần: ${fmtValue(metric, metric?.cols.week)} · Tháng: ${fmtValue(metric, metric?.cols.month)}`,
     };
   });
 

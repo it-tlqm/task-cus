@@ -11,6 +11,7 @@ import {
   FileBarChart2,
   FileDown,
   FileSearch,
+  Info,
   Layers,
   Loader2,
   Plus,
@@ -246,6 +247,16 @@ export default function V5GiaoBanPage() {
           </Link>
         </div>
       </Card>
+
+      {summary?.dataQuality?.demoPresent && (
+        <div className="flex items-start gap-2 rounded-lg border border-v5-gold/40 bg-v5-gold-soft px-3 py-2 text-[11px] text-v5-gold-ink">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            Đang hiển thị <b>dữ liệu mẫu (DEMO)</b> để đối chiếu bố cục và cách tính. Số liệu này không phải số chính thức;
+            khi nhập số thật, dữ liệu mẫu sẽ được thay thế.
+          </span>
+        </div>
+      )}
 
       <nav className="flex gap-1 overflow-x-auto border-b border-v5-line">
         {TABS.map((item) => {
