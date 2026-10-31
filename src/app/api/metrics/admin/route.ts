@@ -1247,6 +1247,64 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: true, created, updated, skipped, total: metricIds.length, details });
       }
 
+      if (action === "assign_group") {
+        const groupId = String(data.groupId || "");
+        const enterPersonId = String(data.enterPersonId || "");
+        const confirmPersonId = String(data.confirmPersonId || enterPersonId);
+        if (!groupId || !enterPersonId) return jsonError("Thiếu nhóm hoặc người nhập", 400);
+
+        const group = await prisma.metricGroup.findUnique({ where: { id: groupId }, select: { id: true, name: true } });
+        if (!group) return jsonError("Nhóm chỉ tiêu không tồn tại", 400);
+
+        const personIds = Array.from(new Set([enterPersonId, confirmPersonId]));
+        const people = await prisma.person.findMany({
+          where: { id: { in: personIds }, status: "ACTIVE" },
+          select: { id: true, fullName: true },
+        });
+        if (people.length !== personIds.length) return jsonError("Cán bộ không tồn tại hoặc đã ngừng công tác", 400);
+
+        await prisma.$transaction(async (tx) => {
+          await tx.metricEntryAssignment.updateMany({
+            where: { groupId, metricId: null, active: true },
+            data: { active: false },
+          });
+          for (const personId of personIds) {
+            const canEnter = personId === enterPersonId;
+            const canConfirm = personId === confirmPersonId;
+            const existing = await tx.metricEntryAssignment.findFirst({
+              where: { personId, groupId, metricId: null },
+              orderBy: { createdAt: "asc" },
+            });
+            if (existing) {
+              await tx.metricEntryAssignment.update({
+                where: { id: existing.id },
+                data: { canEnter, canConfirm, active: true, validFrom: null, validTo: null },
+              });
+            } else {
+              await tx.metricEntryAssignment.create({
+                data: {
+                  personId,
+                  groupId,
+                  metricId: null,
+                  canEnter,
+                  canConfirm,
+                  validFrom: null,
+                  validTo: null,
+                  createdById: user.personId,
+                },
+              });
+            }
+          }
+        });
+
+        await audit("ASSIGNMENT_GROUP_SAVED", groupId, {
+          groupName: group.name,
+          enterPersonId,
+          confirmPersonId,
+        });
+        return NextResponse.json({ success: true });
+      }
+
       if (action === "create" || action === "update") {
         const personId = str(data.personId);
         const groupId = str(data.groupId);

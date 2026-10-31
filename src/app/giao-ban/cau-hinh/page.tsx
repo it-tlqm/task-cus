@@ -239,6 +239,19 @@ export default function CauHinhSoLieuPage() {
     validTo: "",
   });
   const [assignConfirmOpen, setAssignConfirmOpen] = useState(false);
+  const [quickAssign, setQuickAssign] = useState<Record<string, { enter: string; confirm: string }>>({});
+
+  useEffect(() => {
+    const next: Record<string, { enter: string; confirm: string }> = {};
+    for (const a of cfg?.assignments || []) {
+      if (!a.active || !a.groupId || a.metricId) continue;
+      const current = next[a.groupId] || { enter: "", confirm: "" };
+      if (a.canEnter) current.enter = a.personId;
+      if (a.canConfirm) current.confirm = a.personId;
+      next[a.groupId] = current;
+    }
+    setQuickAssign(next);
+  }, [cfg?.assignments]);
 
   // ------------------- SECTION -------------------
   const [newSection, setNewSection] = useState<any>({ code: "", title: "", groupId: "", sortOrder: 0 });
@@ -1050,6 +1063,103 @@ export default function CauHinhSoLieuPage() {
               Lãnh đạo luôn nhập và xác nhận được mọi chỉ tiêu. Cán bộ chỉ nhập/xác nhận theo phân công tại đây (theo nhóm hoặc theo từng chỉ
               tiêu, có giới hạn số ngày được nhập bù).
             </p>
+            <div className="rounded-lg border border-v5-accent/20 bg-v5-accent-soft/40 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[12px] font-bold text-v5-ink">Phân công nhanh theo nhóm</span>
+                <span className="text-[11px] text-v5-muted">6 nhóm · chọn 1 người nhập, 1 người xác nhận</span>
+              </div>
+              <p className="mt-1 text-[11px] text-v5-muted">
+                Chỉ cần chọn người cho từng nhóm. Phân công chi tiết theo từng chỉ tiêu nằm trong mục Nâng cao bên dưới.
+              </p>
+              <div className="mt-2 overflow-x-auto">
+                <table className="w-full min-w-[760px] text-[12px]">
+                  <thead>
+                    <tr className="border-b border-v5-line/40 text-left text-[11px] text-v5-muted">
+                      <th className="px-2 py-1.5">Nhóm chỉ tiêu</th>
+                      <th className="px-2 py-1.5">Người nhập</th>
+                      <th className="px-2 py-1.5">Người xác nhận</th>
+                      <th className="px-2 py-1.5 text-right">Lưu</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {groups.map((g: any) => {
+                      const row = quickAssign[g.id] || { enter: "", confirm: "" };
+                      return (
+                        <tr key={g.id} className="border-b border-v5-line/20">
+                          <td className="px-2 py-1.5 font-medium text-v5-ink">{g.name}</td>
+                          <td className="px-2 py-1.5">
+                            <select
+                              value={row.enter}
+                              onChange={(e) =>
+                                setQuickAssign((prev) => ({
+                                  ...prev,
+                                  [g.id]: { ...row, enter: e.target.value },
+                                }))
+                              }
+                              className="h-8 w-full rounded border border-v5-line bg-v5-surface px-2 text-[12px]"
+                            >
+                              <option value="">— chọn người nhập —</option>
+                              {(cfg?.people || []).map((person: any) => (
+                                <option key={person.id} value={person.id}>
+                                  {person.code ? `${person.code} — ` : ""}
+                                  {person.fullName}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <select
+                              value={row.confirm}
+                              onChange={(e) =>
+                                setQuickAssign((prev) => ({
+                                  ...prev,
+                                  [g.id]: { ...row, confirm: e.target.value },
+                                }))
+                              }
+                              className="h-8 w-full rounded border border-v5-line bg-v5-surface px-2 text-[12px]"
+                            >
+                              <option value="">— cùng người nhập —</option>
+                              {(cfg?.people || []).map((person: any) => (
+                                <option key={person.id} value={person.id}>
+                                  {person.code ? `${person.code} — ` : ""}
+                                  {person.fullName}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="px-2 py-1.5 text-right">
+                            <button
+                              type="button"
+                              disabled={!row.enter || busy === "assignment.assign_group"}
+                              onClick={() =>
+                                post(
+                                  "assignment",
+                                  "assign_group",
+                                  {
+                                    groupId: g.id,
+                                    enterPersonId: row.enter,
+                                    confirmPersonId: row.confirm || row.enter,
+                                  },
+                                  `Đã phân công nhóm ${g.name}`
+                                )
+                              }
+                              className="rounded bg-v5-accent px-3 py-1.5 text-[11px] font-semibold text-white disabled:opacity-40"
+                            >
+                              Lưu
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <details className="rounded-lg border border-v5-line/50">
+              <summary className="cursor-pointer list-none px-3 py-2 text-[12px] font-semibold text-v5-ink">
+                Phân công chi tiết (nâng cao)
+              </summary>
             <div className="overflow-x-auto">
               <table className="w-full text-[12px] min-w-[720px]">
                 <thead>
@@ -1193,6 +1303,7 @@ export default function CauHinhSoLieuPage() {
                 </div>
               )}
             </div>
+            </details>
           </div>
         )}
 

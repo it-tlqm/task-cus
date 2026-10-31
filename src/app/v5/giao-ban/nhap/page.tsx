@@ -149,6 +149,7 @@ export default function V5EntryPage() {
   const [onlyTodo, setOnlyTodo] = useState(false);
   const [keyOnly, setKeyOnly] = useState(true);
   const [search, setSearch] = useState("");
+  const [activeGroup, setActiveGroup] = useState<string>("ALL");
   const [helper, setHelper] = useState<HelperState | null>(null);
   const [helperLoading, setHelperLoading] = useState(false);
   const [helperError, setHelperError] = useState<string | null>(null);
@@ -434,6 +435,11 @@ export default function V5EntryPage() {
       .filter((group) => group.metrics.length > 0);
   }, [data, onlyTodo, keyOnly, values, search]);
 
+  const visibleGroups = useMemo(
+    () => (activeGroup === "ALL" ? groups : groups.filter((group) => group.code === activeGroup)),
+    [groups, activeGroup]
+  );
+
   return (
     <div className="space-y-3 pb-24 lg:pb-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
@@ -666,8 +672,38 @@ export default function V5EntryPage() {
             </div>
           )}
 
+          {!loading && (data?.groups?.length || 0) > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setActiveGroup("ALL")}
+                className={`rounded-full border px-3 py-1 text-[11px] font-semibold ${
+                  activeGroup === "ALL"
+                    ? "border-v5-accent bg-v5-accent text-white"
+                    : "border-v5-line bg-v5-surface text-v5-muted hover:bg-v5-bg hover:text-v5-ink"
+                }`}
+              >
+                Tất cả
+              </button>
+              {(data?.groups || []).map((group) => (
+                <button
+                  key={group.id}
+                  type="button"
+                  onClick={() => setActiveGroup(group.code)}
+                  className={`rounded-full border px-3 py-1 text-[11px] font-semibold ${
+                    activeGroup === group.code
+                      ? "border-v5-accent bg-v5-accent text-white"
+                      : "border-v5-line bg-v5-surface text-v5-muted hover:bg-v5-bg hover:text-v5-ink"
+                  }`}
+                >
+                  {group.name}
+                </button>
+              ))}
+            </div>
+          )}
+
           {!loading &&
-            groups.map((group) => (
+            visibleGroups.map((group) => (
               <section key={group.id} className="space-y-2">
                 <div className="flex items-center justify-between">
                   <h2 className="text-[11px] font-bold uppercase tracking-wide text-v5-muted">{group.name}</h2>
