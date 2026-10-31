@@ -103,6 +103,7 @@ export async function verifyTaskAccess(
     where: { id: taskId },
     include: {
       assignees: true,
+      participantResults: { select: { personId: true } },
       unit: true,
     },
   });
@@ -132,10 +133,16 @@ export async function verifyTaskAccess(
   const isUnitAuthorized = authorizedUnits === "ALL" || authorizedUnits.includes(task.unitId);
   const isOwner = task.ownerId === user.personId;
   const isAssignee = task.assignees.some((a) => a.personId === user.personId);
+  const isParticipant = task.participantResults.some((p) => p.personId === user.personId);
+  const isAssigner = task.assignedById === user.personId || task.createdById === user.personId;
 
   if (action === "READ") {
-    // Được xem nếu cùng bộ phận hoặc là người liên quan
-    if (isUnitAuthorized || isOwner || isAssignee) {
+    // Cán bộ chỉ xem việc mình liên quan: người giao, người phụ trách, người phối hợp.
+    if (user.role === "STAFF") {
+      if (isOwner || isAssignee || isParticipant || isAssigner) {
+        return { allowed: true, task };
+      }
+    } else if (isUnitAuthorized || isOwner || isAssignee || isParticipant || isAssigner) {
       return { allowed: true, task };
     }
 

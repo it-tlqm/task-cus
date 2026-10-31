@@ -114,13 +114,14 @@ export async function GET(req: NextRequest) {
       : [];
     const supervisedPersonIds = [...new Set(supervisedPeople.map((s) => s.subordinatePersonId))];
     const visibilityClause =
-      Object.keys(scopedFilter).length === 0
-        ? {}
-        : {
+      user.role === "STAFF"
+        ? {
             OR: [
-              scopedFilter,
               { ownerId: user.personId },
               { assignees: { some: { personId: user.personId } } },
+              { participantResults: { some: { personId: user.personId } } },
+              { assignedById: user.personId },
+              { createdById: user.personId },
               ...(supervisedPersonIds.length > 0
                 ? [
                     { ownerId: { in: supervisedPersonIds } },
@@ -128,7 +129,25 @@ export async function GET(req: NextRequest) {
                   ]
                 : []),
             ],
-          };
+          }
+        : Object.keys(scopedFilter).length === 0
+          ? {}
+          : {
+              OR: [
+                scopedFilter,
+                { ownerId: user.personId },
+                { assignees: { some: { personId: user.personId } } },
+                { participantResults: { some: { personId: user.personId } } },
+                { assignedById: user.personId },
+                { createdById: user.personId },
+                ...(supervisedPersonIds.length > 0
+                  ? [
+                      { ownerId: { in: supervisedPersonIds } },
+                      { assignees: { some: { personId: { in: supervisedPersonIds } } } },
+                    ]
+                  : []),
+              ],
+            };
 
     const where: any = { ...filters, ...visibilityClause };
 

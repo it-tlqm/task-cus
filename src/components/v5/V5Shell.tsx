@@ -66,18 +66,18 @@ const NAV_SECTIONS: Array<{ label: string; items: NavItem[] }> = [
       { label: "Việc của tôi", href: "/my-work", icon: UserCheck },
       { label: "Giao việc", href: "/tasks", icon: ClipboardList, permissions: ["tasks.assign"] },
       { label: "Duyệt & xác nhận", href: "/approvals", icon: CheckCheck, permissions: ["plans.approve"] },
+      { label: "Báo cáo", href: "/reports", icon: FileText, permissions: ["reports.view"] },
+      { label: "Kết quả tháng", href: "/monthly-results", icon: PieChart, permissions: ["reports.view"] },
     ],
   },
   {
-    label: "Lịch, trực & báo cáo",
+    label: "Lịch, trực & nghỉ phép",
     items: [
       { label: "Lịch công tác", href: "/calendar", icon: CalendarRange },
       { label: "Lịch trực", href: "/roster", icon: Users },
     { label: "Chấm công", href: "/attendance", icon: CalendarCheck2 },
       { label: "Nhật ký ca trực", href: "/routine", icon: BookOpenCheck },
       { label: "Nghỉ phép", href: "/leaves", icon: CalendarOff },
-      { label: "Báo cáo", href: "/reports", icon: FileText, permissions: ["reports.view"] },
-      { label: "Kết quả tháng", href: "/monthly-results", icon: PieChart, permissions: ["reports.view"] },
     ],
   },
   {
