@@ -27,6 +27,22 @@ async function resolveUnitId(user: any, requested?: string | null) {
   return { error: null, unitId, authorized };
 }
 
+async function getUnitScope(unitId: string) {
+  const units = await prisma.orgUnit.findMany({ select: { id: true, parentId: true } });
+  const current = units.find((unit) => unit.id === unitId);
+  const ids = [unitId];
+  const walk = (parentId: string) => {
+    for (const unit of units) {
+      if (unit.parentId === parentId && !ids.includes(unit.id)) {
+        ids.push(unit.id);
+        walk(unit.id);
+      }
+    }
+  };
+  walk(unitId);
+  return { ids, isRoot: !!current && !current.parentId };
+}
+
 export async function GET(req: NextRequest) {
   try {
     const user = await authenticateRequest(req);
@@ -43,19 +59,23 @@ export async function GET(req: NextRequest) {
     const resolved = await resolveUnitId(user, searchParams.get("unitId"));
     if (!resolved.unitId) return jsonError(resolved.error || "Không xác định được đơn vị", 403);
 
+    const scope = await getUnitScope(resolved.unitId);
+
     const [unit, people, sheet] = await Promise.all([
       prisma.orgUnit.findUnique({ where: { id: resolved.unitId }, select: { id: true, name: true, code: true } }),
       prisma.person.findMany({
-        where: {
-          status: "ACTIVE",
-          assignments: { some: { unitId: resolved.unitId } },
-        },
+        where: scope.isRoot
+          ? { status: "ACTIVE" }
+          : {
+              status: "ACTIVE",
+              assignments: { some: { unitId: { in: scope.ids } } },
+            },
         select: {
           id: true,
           code: true,
           fullName: true,
           assignments: {
-            where: { unitId: resolved.unitId },
+            where: { unitId: { in: scope.ids } },
             select: { position: { select: { title: true } } },
           },
         },
@@ -127,6 +147,7 @@ export async function POST(req: NextRequest) {
     const resolved = await resolveUnitId(user, body.unitId);
     if (!resolved.unitId) return jsonError(resolved.error || "Không xác định được đơn vị", 403);
     const unitId = resolved.unitId;
+    const scope = await getUnitScope(unitId);
 
     const sheet = await prisma.attendanceSheet.upsert({
       where: { unitId_month_year: { unitId, month, year } },
@@ -142,7 +163,9 @@ export async function POST(req: NextRequest) {
       if (symbol && !SYMBOLS.has(symbol)) return jsonError("Ký hiệu chấm công không hợp lệ", 400);
 
       const person = await prisma.person.findFirst({
-        where: { id: personId, assignments: { some: { unitId } } },
+        where: scope.isRoot
+          ? { id: personId, status: "ACTIVE" }
+          : { id: personId, status: "ACTIVE", assignments: { some: { unitId: { in: scope.ids } } } },
         select: { id: true },
       });
       if (!person) return jsonError("Cán bộ không thuộc đơn vị chấm công", 403);
@@ -179,7 +202,9 @@ export async function POST(req: NextRequest) {
         return jsonError("Xếp loại không hợp lệ", 400);
       }
       const person = await prisma.person.findFirst({
-        where: { id: personId, assignments: { some: { unitId } } },
+        where: scope.isRoot
+          ? { id: personId, status: "ACTIVE" }
+          : { id: personId, status: "ACTIVE", assignments: { some: { unitId: { in: scope.ids } } } },
         select: { id: true },
       });
       if (!person) return jsonError("Cán bộ không thuộc đơn vị chấm công", 403);
@@ -212,7 +237,9 @@ export async function POST(req: NextRequest) {
       if (Number.isNaN(date.getTime())) return jsonError("Ngày không hợp lệ", 400);
 
       const people = await prisma.person.findMany({
-        where: { id: { in: [fromPersonId, toPersonId] }, assignments: { some: { unitId } } },
+        where: scope.isRoot
+          ? { id: { in: [fromPersonId, toPersonId] }, status: "ACTIVE" }
+          : { id: { in: [fromPersonId, toPersonId] }, status: "ACTIVE", assignments: { some: { unitId: { in: scope.ids } } } },
         select: { id: true },
       });
       if (people.length !== 2) return jsonError("Người bàn giao/nhận không thuộc đơn vị", 403);

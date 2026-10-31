@@ -117,16 +117,21 @@ export default function AttendancePage() {
   }, [month, year, user, unitId]);
 
   useEffect(() => {
-    if (user?.unitId) setUnitId((current) => current || user.unitId!);
-  }, [user?.unitId]);
+    if (!isUnitLeader && user?.unitId) setUnitId(user.unitId);
+  }, [user?.unitId, isUnitLeader]);
 
   useEffect(() => {
     if (!isUnitLeader) return;
     fetch("/api/org-units/tree", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
-      .then((json) => setUnits(json?.flatList || []))
+      .then((json) => {
+        const list = json?.flatList || [];
+        setUnits(list);
+        const root = list.find((unit: any) => !unit.parentId) || list[0];
+        setUnitId((current) => current || root?.id || user?.unitId || "");
+      })
       .catch(() => {});
-  }, [isUnitLeader]);
+  }, [isUnitLeader, user?.unitId]);
 
   useEffect(() => {
     if (!userLoading) load();
