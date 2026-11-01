@@ -673,7 +673,10 @@ export default function V5EntryPage() {
           {" "}· Kiểu <b>{globalMode === "CUMULATIVE" ? "Lũy kế" : "Phát sinh"}</b>
         </span>
         <span className="text-v5-muted">
-          Mỗi dòng tự lưu tại ngày cuối kỳ tương ứng (Ngày/Tuần/Tháng/Quý/Năm) — xem cột Kỳ nhập. Không cần chuyển kỳ.
+          {globalMode === "CUMULATIVE"
+            ? "Đang nhập LŨY KẾ: nhập tổng cộng dồn đến hết kỳ, không nhập số phát sinh."
+            : "Đang nhập PHÁT SINH: nhập số tăng thêm trong ngày/tuần/tháng."}
+          {" "}Mỗi dòng tự lưu tại ngày cuối kỳ tương ứng — xem cột Kỳ nhập.
         </span>
       </div>
 

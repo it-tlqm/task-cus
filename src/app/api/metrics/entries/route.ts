@@ -440,19 +440,44 @@ export async function POST(req: NextRequest) {
     }
 
     // ---- Quy đổi về đúng dạng lưu của chỉ tiêu ----
+    const conversionErrors: { index: number; message: string }[] = [];
     for (const row of prepared) {
       if (row.metric.valueKind !== "FLOW") continue;
       const storageMode: MetricEntryInputMode =
         metricInputMode(row.metric) === "CUMULATIVE" ? "CUMULATIVE" : "INCREMENTAL";
       if (row.inputMode === storageMode) continue;
       const start = periodStart || row.entryDate;
-      const base = await periodOpeningBalance(row.metric, row.classificationId, start);
-      row.valueBase = normalizeEntryValue({
+      const base = await periodOpeningBalance(row.metric, row.classificationId, start, {
+        realOnly: entryDataSource === "REAL",
+      });
+      const normalized = normalizeEntryValue({
         storageMode,
         inputMode: row.inputMode,
         base,
         value: row.valueBase,
       });
+      // Nhập lũy kế nhỏ hơn lũy kế đầu kỳ ⇒ số phát sinh âm. Chặn để tránh
+      // dashboard/giao ban bị số âm do người dùng nhầm lũy kế với số phát sinh.
+      if (storageMode === "INCREMENTAL" && row.inputMode === "CUMULATIVE" && normalized.isNegative()) {
+        conversionErrors.push({
+          index: row.index,
+          message:
+            `"${row.metric.name}": lũy kế nhập (${row.valueBase.toString()}) nhỏ hơn lũy kế đầu kỳ (${base.toString()}). ` +
+            `Nếu muốn nhập số phát sinh trong kỳ, chuyển kiểu nhập sang "Phát sinh".`,
+        });
+        continue;
+      }
+      row.valueBase = normalized;
+    }
+    if (conversionErrors.length > 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Có số liệu lũy kế nhỏ hơn lũy kế đầu kỳ — chưa lưu gì",
+          errors: conversionErrors,
+        },
+        { status: 400 }
+      );
     }
 
     // ---- P0: cảnh báo mềm giá trị bất thường (khả năng nhập số lũy kế) — KHÔNG chặn lưu ----
@@ -582,6 +607,22 @@ export async function POST(req: NextRequest) {
           isOfficial: savedDataSource === "REAL",
         });
       }
+
+      // Người thật nhập số thật: thay thế dữ liệu DEMO của đúng chỉ tiêu/phân loại
+      // để mốc DEMO không còn bị trừ vào số thật (nguyên nhân phát sinh âm).
+      if (entryDataSource === "REAL" && prepared.length > 0) {
+        const keys = prepared.map((p) => ({
+          metricId: p.metric.id,
+          classificationId: p.classificationId,
+        }));
+        await tx.metricDailyEntry.deleteMany({
+          where: { dataSource: "DEMO", OR: keys },
+        });
+        await tx.metricBaseline.deleteMany({
+          where: { dataSource: "DEMO", OR: keys },
+        });
+      }
+
       return out;
     });
 
