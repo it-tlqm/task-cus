@@ -60,13 +60,21 @@ async function getUnitScope(unitId: string) {
 
 /** Đơn vị mà người dùng đang là người trực chấm công hôm nay (nếu có). */
 async function getDutyUnitId(personId: string) {
-  const date = new Date(`${todayInVietnam()}T00:00:00.000Z`);
-  const handover = await prisma.attendanceHandover.findFirst({
-    where: { fromPersonId: personId, date },
-    select: { unitId: true },
+  const today = new Date(`${todayInVietnam()}T00:00:00.000Z`);
+  const yesterday = new Date(today.getTime() - 86400000);
+  const handovers = await prisma.attendanceHandover.findMany({
+    where: {
+      OR: [
+        { date: today, fromPersonId: personId },
+        { date: yesterday, toPersonId: personId },
+      ],
+    },
+    select: { unitId: true, date: true },
     orderBy: { updatedAt: "desc" },
   });
-  return handover?.unitId || null;
+  // Ưu tiên bản ghi hôm nay; nếu chưa có thì lấy người được bàn giao từ hôm qua.
+  const todayHandover = handovers.find((h) => h.date.getTime() === today.getTime());
+  return todayHandover?.unitId || handovers[0]?.unitId || null;
 }
 
 export async function GET(req: NextRequest) {

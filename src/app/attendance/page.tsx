@@ -214,15 +214,21 @@ export default function AttendancePage() {
   const tomorrowDate = new Date(now);
   tomorrowDate.setDate(tomorrowDate.getDate() + 1);
   const tomorrow = isoDate(tomorrowDate);
+  const yesterdayDate = new Date(now);
+  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+  const yesterday = isoDate(yesterdayDate);
   const todayHandover = data?.handovers.find((h) => h.date === today);
   const tomorrowHandover = data?.handovers.find((h) => h.date === tomorrow);
+  const yesterdayHandover = data?.handovers.find((h) => h.date === yesterday);
 
   useEffect(() => {
     if (!people.length) return;
-    setHandoverFrom(todayHandover?.fromPersonId || people[0]?.id || "");
+    setHandoverFrom(
+      todayHandover?.fromPersonId || yesterdayHandover?.toPersonId || people[0]?.id || "",
+    );
     setHandoverTo(tomorrowHandover?.toPersonId || people[1]?.id || people[0]?.id || "");
     setHandoverNote(todayHandover?.note || "");
-  }, [people, todayHandover?.fromPersonId, todayHandover?.note, tomorrowHandover?.toPersonId]);
+  }, [people, todayHandover?.fromPersonId, todayHandover?.note, tomorrowHandover?.toPersonId, yesterdayHandover?.toPersonId]);
 
   const viewMap = useMemo(() => {
     const map = new Map(entryMap);
