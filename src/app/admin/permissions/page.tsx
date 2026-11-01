@@ -113,6 +113,10 @@ export default function AdminPermissionsPage() {
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
+  // Ma trận quyền vai trò: bản nháp theo mã vai trò, chỉ SYSTEM_ADMIN sửa được
+  const [draftPerms, setDraftPerms] = useState<Record<string, string[]>>({});
+  const [savingRole, setSavingRole] = useState<string | null>(null);
+  const canEditMatrix = data?.myRole === "SYSTEM_ADMIN";
 
   // form cấp quyền
   const [gAccount, setGAccount] = useState("");
@@ -158,6 +162,59 @@ export default function AdminPermissionsPage() {
         .some((v) => String(v).toLowerCase().includes(s))
     );
   }, [data, q]);
+
+  const rolePerms = (role: RoleRow) => draftPerms[role.code] ?? role.permissions;
+
+  const togglePermission = (role: RoleRow, code: string) => {
+    if (!canEditMatrix || role.code === "SYSTEM_ADMIN") return;
+    setDraftPerms((prev) => {
+      const current = prev[role.code] ?? role.permissions;
+      const next = current.includes(code)
+        ? current.filter((c) => c !== code)
+        : [...current, code];
+      return { ...prev, [role.code]: next };
+    });
+  };
+
+  const resetRole = (role: RoleRow) => {
+    setDraftPerms((prev) => {
+      const next = { ...prev };
+      delete next[role.code];
+      return next;
+    });
+  };
+
+  const saveRolePermissions = async (role: RoleRow) => {
+    if (!canEditMatrix || savingRole) return;
+    const codes = rolePerms(role);
+    setSavingRole(role.code);
+    try {
+      const res = await fetch("/api/admin/permissions", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ roleCode: role.code, permissionCodes: codes }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Không lưu được ma trận quyền.");
+      const saved: string[] = json.data?.permissions || codes;
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              roles: prev.roles.map((r) =>
+                r.code === role.code ? { ...r, permissions: saved } : r
+              ),
+            }
+          : prev
+      );
+      resetRole(role);
+      toast.success(`Đã lưu quyền cho vai trò ${role.name}.`);
+    } catch (err: any) {
+      toast.error(err.message || "Không lưu được ma trận quyền.");
+    } finally {
+      setSavingRole(null);
+    }
+  };
 
   const grant = async () => {
     if (!gAccount) {
@@ -384,6 +441,11 @@ export default function AdminPermissionsPage() {
               </div>
 
               <h2 className="text-sm font-bold text-v5-ink">Quyền theo chức năng</h2>
+              <p className="text-[11px] text-v5-muted">
+                {canEditMatrix
+                  ? "Tick để bật/tắt quyền của từng vai trò, sau đó bấm Lưu ở cột tương ứng. Thay đổi được ghi nhật ký."
+                  : "Chỉ Quản trị hệ thống được sửa ma trận quyền; các ô đang ở chế độ xem."}
+              </p>
               <div className="overflow-x-auto rounded-xl border border-v5-line bg-v5-surface">
                 <table className="w-full text-xs">
                   <thead className="bg-v5-bg text-v5-muted">
@@ -404,18 +466,74 @@ export default function AdminPermissionsPage() {
                           <span className="text-v5-muted"> · {p.module}</span>
                           <div className="text-[10px] text-v5-muted">{p.code}</div>
                         </td>
-                        {data.roles.map((r) => (
-                          <td key={r.id} className="px-3 py-2 text-center">
-                            {r.permissions.includes(p.code) ? (
-                              <V5Icon name="check_circle" className="text-[16px] text-v5-success" />
-                            ) : (
-                              <V5Icon name="remove" className="text-[16px] text-v5-muted" />
-                            )}
-                          </td>
-                        ))}
+                        {data.roles.map((r) => {
+                          const checked = rolePerms(r).includes(p.code);
+                          const editable = canEditMatrix && r.code !== "SYSTEM_ADMIN";
+                          return (
+                            <td key={r.id} className="px-3 py-2 text-center">
+                              <button
+                                type="button"
+                                onClick={() => togglePermission(r, p.code)}
+                                disabled={!editable}
+                                aria-pressed={checked}
+                                aria-label={`${r.name} — ${p.name}`}
+                                title={editable ? "Bật/tắt quyền" : "Không sửa được"}
+                                className={`inline-flex h-5 w-5 items-center justify-center rounded border ${
+                                  checked
+                                    ? "border-v5-success bg-v5-success-soft text-v5-success"
+                                    : "border-v5-line bg-v5-surface text-v5-muted"
+                                } ${editable ? "hover:border-v5-accent" : "cursor-default opacity-70"}`}
+                              >
+                                {checked ? <V5Icon name="check" className="text-[14px]" /> : null}
+                              </button>
+                            </td>
+                          );
+                        })}
                       </tr>
                     ))}
                   </tbody>
+                  <tfoot className="bg-v5-bg">
+                    <tr>
+                      <td className="px-3 py-2 text-[11px] text-v5-muted">
+                        {canEditMatrix
+                          ? "Vai trò Quản trị hệ thống luôn có toàn quyền và bị khóa."
+                          : ""}
+                      </td>
+                      {data.roles.map((r) => {
+                        const editable = canEditMatrix && r.code !== "SYSTEM_ADMIN";
+                        const changed = draftPerms[r.code] !== undefined;
+                        return (
+                          <td key={r.id} className="px-2 py-2 text-center align-top">
+                            {editable ? (
+                              <div className="flex flex-col items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => saveRolePermissions(r)}
+                                  disabled={!changed || savingRole === r.code}
+                                  className="rounded border border-v5-accent bg-v5-accent px-2 py-1 text-[10px] font-semibold text-white disabled:opacity-40"
+                                >
+                                  {savingRole === r.code ? "Đang lưu..." : changed ? "Lưu" : "Đã lưu"}
+                                </button>
+                                {changed && (
+                                  <button
+                                    type="button"
+                                    onClick={() => resetRole(r)}
+                                    className="text-[10px] text-v5-muted underline"
+                                  >
+                                    Hoàn tác
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[10px] text-v5-muted">
+                                {r.code === "SYSTEM_ADMIN" ? "Khóa" : "—"}
+                              </span>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
 

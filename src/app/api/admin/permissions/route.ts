@@ -351,3 +351,90 @@ export async function DELETE(req: NextRequest) {
     return jsonError("Không thu hồi được vai trò.", 500);
   }
 }
+
+/**
+ * Sửa ma trận quyền của một vai trò (role × permission).
+ * Chỉ SYSTEM_ADMIN được sửa; vai trò SYSTEM_ADMIN bị khóa để không tự mất quyền quản trị.
+ */
+export async function PATCH(req: NextRequest) {
+  try {
+    const user = await authenticateRequest(req);
+    if (!user) return jsonError("Yêu cầu đăng nhập", 401);
+    if (!isSystemAdmin(user)) {
+      return jsonError("Chỉ Quản trị hệ thống được sửa ma trận quyền.", 403);
+    }
+
+    const body = await req.json().catch(() => ({}));
+    const roleCode = String(body.roleCode || "").trim();
+    const rawCodes: unknown = body.permissionCodes;
+    if (!roleCode || !Array.isArray(rawCodes)) {
+      return jsonError("Thiếu vai trò hoặc danh sách quyền.", 400);
+    }
+    if (roleCode === "SYSTEM_ADMIN") {
+      return jsonError("Vai trò Quản trị hệ thống luôn có toàn quyền và không sửa được.", 400);
+    }
+
+    const codes = Array.from(
+      new Set(rawCodes.map((c) => String(c || "").trim()).filter(Boolean))
+    );
+
+    const [role, permissions] = await Promise.all([
+      prisma.role.findUnique({
+        where: { code: roleCode },
+        include: { rolePermissions: { include: { permission: true } } },
+      }),
+      prisma.permission.findMany({ where: { code: { in: codes } }, select: { id: true, code: true } }),
+    ]);
+    if (!role) return jsonError("Vai trò không tồn tại.", 404);
+
+    const unknownCodes = codes.filter((c) => !permissions.some((p) => p.code === c));
+    if (unknownCodes.length) {
+      return jsonError(`Mã quyền không tồn tại: ${unknownCodes.join(", ")}`, 400);
+    }
+
+    const before = role.rolePermissions.map((rp) => rp.permission.code).sort();
+    const after = permissions.map((p) => p.code).sort();
+    const added = after.filter((c) => !before.includes(c));
+    const removed = before.filter((c) => !after.includes(c));
+    if (!added.length && !removed.length) {
+      return NextResponse.json({ success: true, data: { roleCode, permissions: after, changed: false } });
+    }
+
+    const permissionIdByCode = new Map(permissions.map((p) => [p.code, p.id]));
+    const removedIds = role.rolePermissions
+      .filter((rp) => removed.includes(rp.permission.code))
+      .map((rp) => rp.permissionId);
+
+    const ops: any[] = [];
+    if (removedIds.length) {
+      ops.push(
+        prisma.rolePermission.deleteMany({
+          where: { roleId: role.id, permissionId: { in: removedIds } },
+        })
+      );
+    }
+    if (added.length) {
+      ops.push(
+        prisma.rolePermission.createMany({
+          data: added.map((code) => ({ roleId: role.id, permissionId: permissionIdByCode.get(code)! })),
+          skipDuplicates: true,
+        })
+      );
+    }
+    if (ops.length) await prisma.$transaction(ops);
+
+    await recordAuditEvent({
+      actorId: user.id,
+      action: "ROLE_PERMISSION_UPDATE",
+      resourceType: "Role",
+      resourceId: role.id,
+      oldData: { roleCode, permissions: before },
+      newData: { roleCode, permissions: after, added, removed },
+    });
+
+    return NextResponse.json({ success: true, data: { roleCode, permissions: after, added, removed, changed: true } });
+  } catch (err: any) {
+    console.error("[ADMIN_PERMISSIONS] lỗi sửa ma trận quyền:", err);
+    return jsonError("Không lưu được ma trận quyền.", 500);
+  }
+}
