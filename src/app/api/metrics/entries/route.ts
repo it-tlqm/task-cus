@@ -320,7 +320,8 @@ export async function POST(req: NextRequest) {
     const perms = await resolveEntryPerms(user);
     const today = todayVnDateOnly();
     // B-C-2/Q9: tài khoản DEMO tạo dữ liệu DEMO; tài khoản thật mặc định REAL.
-    // Không dò nhãn; bản ghi cũ giữ nguyên dataSource khi được sửa.
+    // Khi người thật nhập đè lên bản ghi DEMO, bản ghi được nâng thành REAL (có ghi audit)
+    // để dữ liệu DEMO sạch dần theo quá trình nhập thật.
     const entryDataSource = (user.personCode || "").toUpperCase().startsWith("DEMO") ? "DEMO" : "REAL";
 
     const metricIds: string[] = Array.from(new Set(items.map((it: any) => String(it.metricId || "")))).filter(Boolean);
@@ -465,6 +466,16 @@ export async function POST(req: NextRequest) {
     );
 
     // ---- Lưu (một giao dịch: hoặc tất cả, hoặc không gì) ----
+    // Các bản ghi DEMO bị người thật nhập đè sẽ được ghi audit sau khi giao dịch thành công.
+    const promoted: {
+      entryId: string;
+      metricCode: string;
+      entryDate: string;
+      classificationId: string;
+      oldValue: string;
+      newValue: string;
+    }[] = [];
+
     const savedIds = await prisma.$transaction(async (tx) => {
       const out: {
         metricId: string;
@@ -497,13 +508,17 @@ export async function POST(req: NextRequest) {
         }
 
         let entryId: string;
+        let savedDataSource: string;
         if (existing) {
+          // Người thật nhập đè số DEMO → chuyển bản ghi sang REAL.
+          const promote = entryDataSource === "REAL" && existing.dataSource === "DEMO";
+          savedDataSource = promote ? "REAL" : existing.dataSource;
           const updated = await tx.metricDailyEntry.update({
             where: { id: existing.id },
             data: {
               valueNumeric: p.valueBase,
               note: p.note,
-              dataSource: existing.dataSource,
+              dataSource: savedDataSource,
               enteredById: user.personId,
               status: nextStatus,
               submittedAt: nextStatus === "CONFIRMED" ? existing.submittedAt : null,
@@ -523,7 +538,18 @@ export async function POST(req: NextRequest) {
               editedById: user.personId,
             },
           });
+          if (promote) {
+            promoted.push({
+              entryId,
+              metricCode: p.metric.code,
+              entryDate: dateOnlyToStr(p.entryDate),
+              classificationId: p.classificationId,
+              oldValue: existing.valueNumeric.toString(),
+              newValue: p.valueBase.toString(),
+            });
+          }
         } else {
+          savedDataSource = entryDataSource;
           const created = await tx.metricDailyEntry.create({
             data: {
               metricId: p.metric.id,
@@ -547,7 +573,6 @@ export async function POST(req: NextRequest) {
             },
           });
         }
-        const savedDataSource = existing?.dataSource || entryDataSource;
         out.push({
           metricId: p.metric.id,
           classificationId: p.classificationId,
@@ -570,14 +595,39 @@ export async function POST(req: NextRequest) {
         metrics: prepared.map((p) => p.metric.code),
         inputModes: prepared.map((p) => ({ code: p.metric.code, mode: p.inputMode })),
         warnings: warnings.length,
+        promotedToReal: promoted.length,
       },
     });
+
+    // Ghi audit riêng cho từng bản ghi DEMO được nâng thành REAL.
+    for (const item of promoted) {
+      await recordAuditEvent({
+        actorId: user.id,
+        action: "METRIC_ENTRY_PROMOTE_REAL",
+        resourceType: "MetricEntry",
+        resourceId: item.entryId,
+        oldData: {
+          dataSource: "DEMO",
+          value: item.oldValue,
+          metric: item.metricCode,
+          entryDate: item.entryDate,
+        },
+        newData: {
+          dataSource: "REAL",
+          value: item.newValue,
+          metric: item.metricCode,
+          entryDate: item.entryDate,
+          classificationId: item.classificationId,
+        },
+      });
+    }
 
     return NextResponse.json({
       success: true,
       saved: savedIds.length,
       items: savedIds,
       warnings,
+      promotedToReal: promoted.length,
       entryPeriod: entryPeriod || null,
       period,
     });

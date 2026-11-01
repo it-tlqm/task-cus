@@ -374,6 +374,7 @@ export default function V5EntryPage() {
     setSaving(true);
     try {
       let saved = 0;
+      let promoted = 0;
       for (const [period, entries] of byPeriod) {
         const res = await fetch("/api/metrics/entries", {
           method: "POST",
@@ -385,8 +386,12 @@ export default function V5EntryPage() {
           throw new Error(json?.errors?.[0]?.message || json.error || "Không lưu được số liệu");
         }
         saved += Number(json.saved || 0);
+        promoted += Number(json.promotedToReal || 0);
       }
-      toast.success(`Đã lưu ${saved} ô · ${fmtDate(date)}`);
+      toast.success(
+        `Đã lưu ${saved} ô · ${fmtDate(date)}` +
+          (promoted > 0 ? ` · ${promoted} số DEMO đã chuyển thành số thật` : ""),
+      );
       await load(date);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Không lưu được số liệu");
