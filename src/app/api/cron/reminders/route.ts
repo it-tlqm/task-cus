@@ -14,6 +14,7 @@ import { prisma } from "@/server/db";
 import { createNotification, type CreateNotificationInput } from "@/server/notifications";
 import { todayInVietnam } from "@/server/work-dates";
 import { metricEntryPeriod } from "@/lib/metric-entry-period";
+import { isCronAuthorized } from "@/server/cron-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,9 +22,7 @@ export const dynamic = "force-dynamic";
 const DAY_MS = 86_400_000;
 
 function isAuthorized(req: NextRequest) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return process.env.NODE_ENV !== "production";
-  return (req.headers.get("authorization") || "") === `Bearer ${secret}`;
+  return isCronAuthorized(req);
 }
 
 /** Gửi 1 lần/ngày/người: trả về true nếu tạo mới, false nếu đã có. */

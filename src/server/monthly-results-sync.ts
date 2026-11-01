@@ -62,6 +62,21 @@ export async function syncMonthlyResultsFromTasks(
     },
   });
 
+  // Đếm số lần trả lại/mở lại một lần cho cả tháng (tránh N+1 query theo từng nhiệm vụ).
+  const reworkGroups = tasks.length
+    ? await prisma.taskUpdate.groupBy({
+        by: ["taskId"],
+        where: {
+          taskId: { in: tasks.map((task) => task.id) },
+          kind: { in: ["return", "reopen"] },
+        },
+        _count: { _all: true },
+      })
+    : [];
+  const reworkByTask = new Map(
+    reworkGroups.map((row) => [row.taskId, row._count._all])
+  );
+
   for (const task of tasks) {
     // Nguồn sản phẩm: ưu tiên QĐ1277 trực tiếp trên nhiệm vụ, sau đó đến
     // đầu việc kế hoạch / liên kết sản phẩm (trường hợp nhiệm vụ có cả TX và QĐ1277).
@@ -110,9 +125,7 @@ export async function syncMonthlyResultsFromTasks(
           )
         : 0;
 
-    const reworkCount = await prisma.taskUpdate.count({
-      where: { taskId: task.id, kind: { in: ["return", "reopen"] } },
-    });
+    const reworkCount = reworkByTask.get(task.id) ?? 0;
 
     const idempotencyKey = `task:${task.id}:${year}-${month}`;
     const existing = await prisma.monthlyWorkResult.findFirst({

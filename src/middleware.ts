@@ -35,6 +35,7 @@ const PUBLIC_API_PATHS = new Set([
   "/api/auth/me",
   "/api/health",
   "/api/cron/reminders",
+  "/api/cron/monthly-sync",
 ]);
 
 /** `/login/` tương đương `/login`; không nới rộng sang `/login-abc`. */
