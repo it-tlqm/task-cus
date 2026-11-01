@@ -5,7 +5,7 @@ import { V5Icon } from "@/components/v5/ui/lucide-icon";
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Clock3, FileCheck2, History, Inbox, RefreshCw, Reply } from "lucide-react";
+import { Clock3, ClipboardCheck, FileCheck2, History, Inbox, RefreshCw, Reply } from "lucide-react";
 import { toast } from "@/components/ui/Toast";
 import { Badge } from "@/components/v5/ui/badge";
 import { Button } from "@/components/v5/ui/button";
@@ -391,17 +391,24 @@ export default function ApprovalsPage() {
           badges={<Badge variant="outline">Lãnh đạo</Badge>}
           description="Duyệt kế hoạch, kết quả nhiệm vụ và đề xuất gia hạn."
           actions={
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                fetchLiveApprovals();
-                fetchMyCases();
-              }}
-              disabled={loading}
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} /> Làm mới
-            </Button>
+            <>
+              <Button variant="outline" size="sm" asChild>
+                <Link href="/work-item-reviews">
+                  <ClipboardCheck className="h-3.5 w-3.5" /> Xác nhận kết quả đầu việc
+                </Link>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  fetchLiveApprovals();
+                  fetchMyCases();
+                }}
+                disabled={loading}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} /> Làm mới
+              </Button>
+            </>
           }
         />
 

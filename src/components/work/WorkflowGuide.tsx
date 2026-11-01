@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   ArrowRight,
   CalendarDays,
+  CheckCheck,
   ClipboardList,
   FileBarChart2,
   ListChecks,
@@ -30,6 +31,12 @@ const STEPS = [
     label: "Giao việc",
     description: "Giao việc cho người khác",
     icon: ClipboardList,
+  },
+  {
+    href: "/approvals",
+    label: "Duyệt",
+    description: "Duyệt kế hoạch, kết quả nhiệm vụ, đầu việc",
+    icon: CheckCheck,
   },
   {
     href: "/monthly-results",
