@@ -16,6 +16,7 @@
 
 import { prisma } from "./db";
 import { formatVnDateTime } from "@/lib/datetime";
+import { todayInVietnam } from "./work-dates";
 import { SessionUser } from "./auth";
 import { getAuthorizedUnitIds, verifyTaskAccess } from "./guard";
 import { recordAuditEvent } from "./audit";
@@ -1047,9 +1048,28 @@ export async function decideApproval(params: DecideParams): Promise<DecideResult
         preservedProgress = progress;
 
         if (action === "AGREE") {
+          // Chốt ngày hoàn thành + số lượng hoàn thành ngay khi nghiệm thu để
+          // KQ tháng không bị thiếu dữ liệu (trước đây chỉ đổi status).
+          const taskRow = await tx.task.findUnique({
+            where: { id: taskId },
+            select: {
+              assignedQty: true,
+              completedQty: true,
+              completedDate: true,
+              workItem: { select: { assignedQty: true } },
+            },
+          });
+          const completedQty =
+            taskRow?.completedQty ??
+            taskRow?.assignedQty ??
+            taskRow?.workItem?.assignedQty ??
+            1;
+          const completedDate =
+            taskRow?.completedDate ?? new Date(`${todayInVietnam()}T00:00:00.000Z`);
+
           const r = await tx.task.updateMany({
             where: { id: taskId, status: "WAITING_REVIEW" },
-            data: { status: "COMPLETED" },
+            data: { status: "COMPLETED", completedQty, completedDate },
           });
           if (r.count === 0) {
             throw new DecisionConflict("Trạng thái nhiệm vụ đã thay đổi — không thể nghiệm thu lúc này.");

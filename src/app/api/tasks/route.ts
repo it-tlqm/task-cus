@@ -648,12 +648,42 @@ export async function POST(req: NextRequest) {
         where: { id: linkedWorkItem.id, taskId: null },
         data: { taskId: createdTask.id },
       });
+      // Nếu đầu việc thuộc một hạng mục kế hoạch, giữ luôn liên kết kế hoạch
+      // để báo cáo theo kỳ nhìn thấy nhiệm vụ (trước đây chỉ có workItemId).
+      if (linkedWorkItem.planItemId) {
+        await prisma.planTaskLink.upsert({
+          where: {
+            planItemId_taskId: {
+              planItemId: linkedWorkItem.planItemId,
+              taskId: createdTask.id,
+            },
+          },
+          create: {
+            planItemId: linkedWorkItem.planItemId,
+            taskId: createdTask.id,
+          },
+          update: {},
+        });
+      }
+      // Liên kết hai chiều đầy đủ: Task.workItemId ←→ PersonalWorkItem.taskId
+      if (!createdTask.workItemId) {
+        await prisma.task.update({
+          where: { id: createdTask.id },
+          data: { workItemId: linkedWorkItem.id },
+        });
+        (createdTask as any).workItemId = linkedWorkItem.id;
+      }
       await recordAuditEvent({
         actorId: user.id,
         action: "WORK_ITEM_TASK_LINK",
         resourceType: "PersonalWorkItem",
         resourceId: linkedWorkItem.id,
-        newData: { taskId: createdTask.id, taskCode: createdTask.code, deduplicated: newTask.deduplicated },
+        newData: {
+          taskId: createdTask.id,
+          taskCode: createdTask.code,
+          planItemId: linkedWorkItem.planItemId || null,
+          deduplicated: newTask.deduplicated,
+        },
       });
     }
 
