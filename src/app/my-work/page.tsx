@@ -1247,16 +1247,16 @@ function MyWorkPageContent() {
           </div>
 
           {/* BẢNG TÁC NGHIỆP CHI TIẾT & QUICK ACTIONS */}
-          <DataTable className="min-w-[1100px] text-left">
+          <DataTable className="min-w-[1220px] table-fixed text-left">
             <thead>
                 <tr className="bg-v5-bg text-v5-ink text-[11px] font-semibold uppercase tracking-wide text-v5-muted border-b border-v5-line">
                   <th className="whitespace-nowrap py-3 px-space-md w-[280px]">MÃ &amp; TÊN ĐẦU VIỆC</th>
-                  <th className="whitespace-nowrap py-3 px-space-sm w-[180px]">NGUỒN &amp; DANH MỤC</th>
-                  <th className="whitespace-nowrap py-3 px-space-sm w-[150px]">HẠN CHÓT</th>
-                  <th className="whitespace-nowrap py-3 px-space-sm w-[100px]">ƯU TIÊN</th>
+                  <th className="whitespace-nowrap py-3 px-space-sm w-[220px]">NGUỒN &amp; DANH MỤC</th>
+                  <th className="whitespace-nowrap py-3 px-space-sm w-[130px]">HẠN CHÓT</th>
+                  <th className="whitespace-nowrap py-3 px-space-sm w-[80px]">ƯU TIÊN</th>
                   <th className="whitespace-nowrap py-3 px-space-sm w-[200px]">CHỦ TRÌ &amp; PHỐI HỢP</th>
-                  <th className="whitespace-nowrap py-3 px-space-sm w-[150px]">TIẾN ĐỘ</th>
-                  <th className="whitespace-nowrap py-3 px-space-md text-right w-[230px]">THAO TÁC TRỰC TIẾP</th>
+                  <th className="whitespace-nowrap py-3 px-space-sm w-[120px]">TIẾN ĐỘ</th>
+                  <th className="whitespace-nowrap py-3 px-space-md text-right w-[190px]">THAO TÁC TRỰC TIẾP</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-v5-line text-[12px] text-v5-ink text-v5-ink">
@@ -1298,11 +1298,11 @@ function MyWorkPageContent() {
                             </div>
                             <span
                               onClick={() => openDrawerForTask(task)}
-                              className="text-[13px] font-semibold text-v5-ink leading-tight hover:text-v5-accent cursor-pointer"
+                              className="line-clamp-2 text-[13px] font-semibold leading-tight text-v5-ink hover:text-v5-accent cursor-pointer"
                             >
                               {task.title}
                             </span>
-                            <span className="text-[11px] text-v5-muted">
+                            <span className="line-clamp-2 text-[11px] text-v5-muted">
                               {task.description || "Nhiệm vụ trực tiếp"}
                             </span>
                           </div>
@@ -1315,7 +1315,7 @@ function MyWorkPageContent() {
                             <span className="text-[11px] text-v5-muted">
                               {originLabel(task.originKind)}
                             </span>
-                            <span className="text-v5-muted text-[11px] text-[12px] truncate max-w-[150px]">
+                            <span className="line-clamp-2 text-[11px] text-v5-muted">
                               {task.expectedResultText || "Theo quy trình hải quan"}
                             </span>
                           </div>
@@ -1383,7 +1383,7 @@ function MyWorkPageContent() {
                               </span>
                             </span>
                             {task.assignees && task.assignees.length > 0 && (
-                              <span className="text-[10px] text-v5-muted">
+                              <span className="line-clamp-2 text-[10px] text-v5-muted">
                                 Phối hợp: {task.assignees.map((a) => a.person.fullName).join(", ")}
                               </span>
                             )}
