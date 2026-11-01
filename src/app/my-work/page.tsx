@@ -115,6 +115,8 @@ interface TaskItem {
   progressPercent?: number;
   unit?: { id: string; name: string };
   owner?: { id: string; fullName: string; position: string };
+  assignedByName?: string | null;
+  createdByName?: string | null;
   assignees?: Array<{ person: { id: string; fullName: string; position: string } }>;
   planLinks?: Array<{
     planItem: {
@@ -1252,7 +1254,7 @@ function MyWorkPageContent() {
                   <th className="whitespace-nowrap py-3 px-space-sm w-[180px]">NGUỒN &amp; DANH MỤC</th>
                   <th className="whitespace-nowrap py-3 px-space-sm w-[150px]">HẠN CHÓT</th>
                   <th className="whitespace-nowrap py-3 px-space-sm w-[100px]">ƯU TIÊN</th>
-                  <th className="whitespace-nowrap py-3 px-space-sm w-[160px]">PHỐI HỢP</th>
+                  <th className="whitespace-nowrap py-3 px-space-sm w-[200px]">CHỦ TRÌ &amp; PHỐI HỢP</th>
                   <th className="whitespace-nowrap py-3 px-space-sm w-[150px]">TIẾN ĐỘ</th>
                   <th className="whitespace-nowrap py-3 px-space-md text-right w-[230px]">THAO TÁC TRỰC TIẾP</th>
                 </tr>
@@ -1367,13 +1369,24 @@ function MyWorkPageContent() {
                         </td>
 
                         <td className="py-3 px-space-sm align-top">
-                          <div className="flex flex-col">
+                          <div className="flex flex-col gap-0.5">
                             <span className="truncate text-[11px] text-v5-ink font-semibold">
                               {task.owner?.fullName || currentUser.fullName}
                             </span>
                             <span className="text-v5-muted text-[11px]">
                               {task.unit?.name || currentUser.unitName || "Hải quan cửa khẩu Quốc tế Tà Lùng"}
                             </span>
+                            <span className="text-[10px] text-v5-muted">
+                              Người giao:{" "}
+                              <span className="font-semibold text-v5-ink">
+                                {task.assignedByName || task.createdByName || "—"}
+                              </span>
+                            </span>
+                            {task.assignees && task.assignees.length > 0 && (
+                              <span className="text-[10px] text-v5-muted">
+                                Phối hợp: {task.assignees.map((a) => a.person.fullName).join(", ")}
+                              </span>
+                            )}
                           </div>
                         </td>
 
@@ -2117,7 +2130,10 @@ function MyWorkPageContent() {
                     Hạn xử lý: <strong className="text-v5-gold-ink">{formatDateTime(selectedTask.currentDeadline)}</strong>
                   </div>
                   <div className="text-v5-muted text-right">
-                    Phối hợp: <strong className="text-v5-ink">{selectedTask.assignees?.[0]?.person?.fullName || selectedTask.unit?.name || "Hải quan cửa khẩu Quốc tế Tà Lùng"}</strong>
+                    Phối hợp: <strong className="text-v5-ink">{selectedTask.assignees?.map((a) => a.person.fullName).join(", ") || "—"}</strong>
+                  </div>
+                  <div className="text-v5-muted">
+                    Người giao: <strong className="text-v5-ink">{selectedTask.assignedByName || selectedTask.createdByName || "—"}</strong>
                   </div>
                   {selectedTask.deadlineRequests?.some((r) => r.status === "PENDING") && (
                     <div className="col-span-2 rounded-md bg-v5-gold-soft px-2 py-1 text-[11px] font-semibold text-v5-gold-ink">
