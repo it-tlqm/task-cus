@@ -260,6 +260,60 @@ export async function GET(req: NextRequest) {
     // (Task không lưu sẵn % — nguồn duy nhất là TaskUpdate)
     const qualityEnabled = isApprovalQualityEnabled();
     const approvalMap = await getTaskApprovalSummaries(tasks.map((t) => t.id));
+
+    // Tên người giao / người tạo để hiển thị trên danh sách và chi tiết.
+    // Nhiệm vụ cũ có thể chưa lưu assignedById/createdById → lấy từ audit TASK_CREATE.
+    const missingAssignerTaskIds = tasks
+      .filter((t) => !t.assignedById && !t.createdById)
+      .map((t) => t.id);
+    const createEvents = missingAssignerTaskIds.length
+      ? await prisma.auditEvent.findMany({
+          where: {
+            resourceType: "Task",
+            resourceId: { in: missingAssignerTaskIds },
+            action: "TASK_CREATE",
+          },
+          select: { resourceId: true, actorId: true, timestamp: true },
+          orderBy: { timestamp: "asc" },
+        })
+      : [];
+    const auditAssignerByTask = new Map<string, string>();
+    for (const event of createEvents) {
+      if (event.resourceId && event.actorId && !auditAssignerByTask.has(event.resourceId)) {
+        auditAssignerByTask.set(event.resourceId, event.actorId);
+      }
+    }
+    // AuditEvent.actorId là accountId → đổi sang personId để lấy tên.
+    const auditActorAccountIds = Array.from(new Set(auditAssignerByTask.values()));
+    const auditAccounts = auditActorAccountIds.length
+      ? await prisma.account.findMany({
+          where: { id: { in: auditActorAccountIds } },
+          select: { id: true, personId: true },
+        })
+      : [];
+    const personIdByAccountId = new Map(auditAccounts.map((a) => [a.id, a.personId]));
+    const auditAssignerPersonByTask = new Map<string, string>();
+    for (const [taskId, accountId] of auditAssignerByTask) {
+      const personId = personIdByAccountId.get(accountId);
+      if (personId) auditAssignerPersonByTask.set(taskId, personId);
+    }
+
+    const assignerIds = Array.from(
+      new Set([
+        ...tasks
+          .flatMap((t) => [t.assignedById, t.createdById])
+          .filter((id): id is string => Boolean(id)),
+        ...auditAssignerPersonByTask.values(),
+      ])
+    );
+    const assigners = assignerIds.length
+      ? await prisma.person.findMany({
+          where: { id: { in: assignerIds } },
+          select: { id: true, fullName: true },
+        })
+      : [];
+    const assignerNameById = new Map(assigners.map((p) => [p.id, p.fullName]));
+
     const enrichedTasks = tasks.map((t) => {
       // UX Phase 1: chỉ dùng participantResults để suy ra myPartStatus — không trả
       // nguyên quan hệ này trong payload (tránh lộ dữ liệu thừa).
@@ -269,6 +323,7 @@ export async function GET(req: NextRequest) {
       const latestProgress = (t.updates as any[])?.[0]?.progressPercent;
       // YC-38 UAT fix: thong tin danh muc TX kem theo (ma, ten, he so) cho giao dien
       const ce = (t as any).workItem?.catalogEntry;
+      const assignerId = t.assignedById || t.createdById || auditAssignerPersonByTask.get(t.id) || null;
       const txSource = ce
         ? {
             code: ce.code,
@@ -284,6 +339,8 @@ export async function GET(req: NextRequest) {
       return {
         ...taskPayload,
         isOverdue,
+        assignedByName: assignerId ? assignerNameById.get(assignerId) || null : null,
+        createdByName: t.createdById ? assignerNameById.get(t.createdById) || null : null,
         progressPercent: typeof latestProgress === "number" ? latestProgress : isFinished ? 100 : 0,
         txSource,
         approval: approvalMap.get(t.id) ?? null,

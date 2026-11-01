@@ -49,6 +49,8 @@ interface TaskItem {
   progressPercent?: number;
   unit?: { id: string; name: string };
   owner?: { id: string; fullName: string; position: string };
+  assignedByName?: string | null;
+  createdByName?: string | null;
   assignees?: Array<{ person: { id: string; fullName: string; position: string } }>;
   deadlineRequests?: Array<{
     id: string;
@@ -686,6 +688,12 @@ export default function TasksPage() {
                             </span>
                             <span className="text-[11px] text-v5-muted">
                               {planItemTitle || (task.expectedResultText ? "Có sản phẩm yêu cầu" : "Giao việc trực tiếp")}
+                            </span>
+                            <span className="text-[11px] text-v5-muted">
+                              Người giao:{" "}
+                              <span className="font-semibold text-v5-ink">
+                                {task.assignedByName || task.createdByName || "—"}
+                              </span>
                             </span>
                           </div>
                         </td>
