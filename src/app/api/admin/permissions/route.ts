@@ -84,7 +84,7 @@ export async function GET(req: NextRequest) {
       }),
       prisma.personSupervision.findMany({ orderBy: { createdAt: "asc" } }),
       prisma.auditEvent.findMany({
-        where: { action: { in: ["ROLE_GRANT_CREATE", "ROLE_GRANT_REVOKE"] } },
+        where: { action: { in: ["ROLE_GRANT_CREATE", "ROLE_GRANT_REVOKE", "ROLE_PERMISSION_UPDATE"] } },
         orderBy: { timestamp: "desc" },
         take: 50,
       }),

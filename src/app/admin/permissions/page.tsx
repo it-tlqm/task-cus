@@ -853,15 +853,27 @@ export default function AdminPermissionsPage() {
               {data.audit.map((a) => (
                 <div key={a.id} className="rounded-xl border border-v5-line bg-v5-surface p-3 text-xs">
                   <p className="font-semibold text-v5-ink">
-                    {a.action === "ROLE_GRANT_CREATE" ? "Cấp vai trò" : "Thu hồi vai trò"} ·{" "}
-                    {fmtDate(a.timestamp)}
+                    {a.action === "ROLE_GRANT_CREATE"
+                      ? "Cấp vai trò"
+                      : a.action === "ROLE_PERMISSION_UPDATE"
+                        ? "Sửa ma trận quyền"
+                        : "Thu hồi vai trò"}{" "}
+                    · {fmtDate(a.timestamp)}
                   </p>
-                  <p className="text-v5-muted mt-1">
-                    Tài khoản: {(a.newData as any)?.account || "—"} · Vai trò:{" "}
-                    {(a.newData as any)?.roleCode || "—"} · Phạm vi:{" "}
-                    {(a.newData as any)?.scopeType || "—"}
-                    {(a.newData as any)?.reason ? ` · Lý do: ${(a.newData as any).reason}` : ""}
-                  </p>
+                  {a.action === "ROLE_PERMISSION_UPDATE" ? (
+                    <p className="text-v5-muted mt-1">
+                      Vai trò: {(a.newData as any)?.roleCode || "—"} · Thêm:{" "}
+                      {((a.newData as any)?.added || []).join(", ") || "—"} · Bỏ:{" "}
+                      {((a.newData as any)?.removed || []).join(", ") || "—"}
+                    </p>
+                  ) : (
+                    <p className="text-v5-muted mt-1">
+                      Tài khoản: {(a.newData as any)?.account || "—"} · Vai trò:{" "}
+                      {(a.newData as any)?.roleCode || "—"} · Phạm vi:{" "}
+                      {(a.newData as any)?.scopeType || "—"}
+                      {(a.newData as any)?.reason ? ` · Lý do: ${(a.newData as any).reason}` : ""}
+                    </p>
+                  )}
                   <p className="text-v5-muted">Người thực hiện: {a.actorId || "—"}</p>
                 </div>
               ))}
