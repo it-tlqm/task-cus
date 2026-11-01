@@ -183,7 +183,7 @@ function MyWorkPageContent() {
             ? "Chờ phê duyệt"
             : "";
   // Mở tab "Chờ nhận việc": luôn mở bộ lọc toàn thời gian để số đếm trên tab và
-  // danh sách dùng cùng một phạm vi (mặc định "Hôm nay" ẩn việc có hạn ngày khác).
+  // danh sách dùng cùng một phạm vi (mặc định toàn thời gian).
   const openWaitingAcceptTab = React.useCallback(() => {
     setActiveTab("WAITING_ACCEPT");
     setJournalFilter(ALL_TIME_JOURNAL_FILTER);

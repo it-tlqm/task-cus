@@ -25,7 +25,7 @@ export interface JournalFilterState {
 }
 
 export const DEFAULT_JOURNAL_FILTER: JournalFilterState = {
-  period: "today",
+  period: "all",
   source: "all",
   status: "all",
   query: "",
