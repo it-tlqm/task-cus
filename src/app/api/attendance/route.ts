@@ -4,6 +4,7 @@ import { authenticateRequest } from "@/server/auth";
 import { getAuthorizedUnitIds, jsonError } from "@/server/guard";
 import { getAttendanceExcludedPersonIds } from "@/server/attendance-scope";
 import { createNotification } from "@/server/notifications";
+import { todayInVietnam } from "@/server/work-dates";
 
 const SYMBOLS = new Set(["X", "1/2", "P", "KP", "CT", "OFF"]);
 
@@ -21,6 +22,11 @@ function endOfMonth(year: number, month: number) {
 
 async function resolveUnitId(user: any, requested?: string | null) {
   const authorized = await getAuthorizedUnitIds(user);
+  // Cán bộ đang trực chấm công hôm nay được làm việc trên đơn vị đã bàn giao.
+  if (user.role === "STAFF") {
+    const dutyUnitId = await getDutyUnitId(user.personId);
+    if (dutyUnitId) return { error: null, unitId: dutyUnitId, authorized };
+  }
   // Chấm công là toàn đơn vị: lãnh đạo bộ phận cũng mặc định về đơn vị gốc.
   let rootId: string | null = null;
   if (user.role === "DEPARTMENT_LEADER") {
@@ -50,6 +56,17 @@ async function getUnitScope(unitId: string) {
   };
   walk(unitId);
   return { ids, isRoot: !!current && !current.parentId };
+}
+
+/** Đơn vị mà người dùng đang là người trực chấm công hôm nay (nếu có). */
+async function getDutyUnitId(personId: string) {
+  const date = new Date(`${todayInVietnam()}T00:00:00.000Z`);
+  const handover = await prisma.attendanceHandover.findFirst({
+    where: { fromPersonId: personId, date },
+    select: { unitId: true },
+    orderBy: { updatedAt: "desc" },
+  });
+  return handover?.unitId || null;
 }
 
 export async function GET(req: NextRequest) {
@@ -128,6 +145,7 @@ export async function GET(req: NextRequest) {
         ])
       : [[], [], [], []];
 
+    const isDuty = (await getDutyUnitId(user.personId)) === resolved.unitId;
     return NextResponse.json({
       success: true,
       unit: unit || { id: resolved.unitId, name: "Đơn vị", code: "" },
@@ -148,8 +166,9 @@ export async function GET(req: NextRequest) {
         startDate: isoDate(leave.startDate),
         endDate: isoDate(leave.endDate),
       })),
-      canEdit: user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER",
+      canEdit: user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER" || isDuty,
       canHandover: true,
+      isDuty,
     });
   } catch (error: any) {
     return jsonError("Lỗi khi tải bảng chấm công: " + error.message, 500);
@@ -163,11 +182,6 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json();
     const action = String(body.action || "");
-    // Bàn giao người trực: mọi tài khoản đã đăng nhập đều được gán/đổi.
-    // Sửa ký hiệu chấm công vẫn chỉ dành cho lãnh đạo/trưởng bộ phận.
-    if (action !== "handover" && user.role !== "UNIT_LEADER" && user.role !== "DEPARTMENT_LEADER") {
-      return jsonError("Chỉ lãnh đạo/trưởng bộ phận được chấm công", 403);
-    }
 
     const month = Number(body.month);
     const year = Number(body.year);
@@ -179,6 +193,14 @@ export async function POST(req: NextRequest) {
     if (!resolved.unitId) return jsonError(resolved.error || "Không xác định được đơn vị", 403);
     const unitId = resolved.unitId;
     const scope = await getUnitScope(unitId);
+
+    // Bàn giao: mọi tài khoản đã đăng nhập đều được gán/đổi.
+    // Sửa ký hiệu chấm công: lãnh đạo/trưởng bộ phận hoặc người đang trực hôm nay.
+    const isLeader = user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER";
+    const isDuty = (await getDutyUnitId(user.personId)) === unitId;
+    if (action !== "handover" && !isLeader && !isDuty) {
+      return jsonError("Chỉ lãnh đạo/trưởng bộ phận hoặc người đang trực được chấm công", 403);
+    }
 
     const sheet = await prisma.attendanceSheet.upsert({
       where: { unitId_month_year: { unitId, month, year } },
