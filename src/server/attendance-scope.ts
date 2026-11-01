@@ -23,7 +23,12 @@ export async function getAttendanceExcludedPersonIds(personIds: string[]) {
     prisma.account.findMany({
       where: {
         personId: { in: personIds },
-        roleGrants: { some: { role: { code: "SYSTEM_ADMIN" } } },
+        OR: [
+          { roleGrants: { some: { role: { code: "SYSTEM_ADMIN" } } } },
+          // Tài khoản quản trị kỹ thuật có thể chưa gắn role SYSTEM_ADMIN
+          // nhưng username dạng admin/cbadmin vẫn phải ẩn khỏi chấm công.
+          { username: { contains: "admin", mode: "insensitive" } },
+        ],
       },
       select: { personId: true },
     }),
