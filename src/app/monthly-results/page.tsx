@@ -2,7 +2,7 @@
 
 import { V5Icon } from "@/components/v5/ui/lucide-icon";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { ClipboardList, FileDown, Plus, RefreshCw, X } from "lucide-react";
 import { toast } from "@/components/ui/Toast";
 import { calendarDateToIso, toCalendarDate } from "@/lib/datetime";
@@ -99,6 +99,7 @@ export default function MonthlyResultsPage() {
   const [officialExporting, setOfficialExporting] = useState<string | null>(null);
   const { user, canApprove, isUnitLeader } = usePermissions();
   const canPickPerson = canApprove || isUnitLeader;
+  const isAllPersons = personId === "ALL";
 
   // Modal form
   const [showModal, setShowModal] = useState(false);
@@ -145,14 +146,18 @@ export default function MonthlyResultsPage() {
     product?: { id: string; code: string; taskName: string; convertFactor: number | null } | null;
   }>>([]);
   const [workItemsLoading, setWorkItemsLoading] = useState(false);
+  const requestSeq = useRef(0);
+  const [didInitScope, setDidInitScope] = useState(false);
 
   const fetchData = useCallback(async (y: number, m: number, p: string) => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     try {
       const params = new URLSearchParams({ year: String(y), month: String(m) });
       if (p) params.set("personId", p);
       const res = await fetch(`/api/monthly-results?${params.toString()}`);
       const json = await res.json();
+      if (seq !== requestSeq.current) return;
       if (res.ok) {
         setItems(json.data || []);
         setSummary(json.summary || null);
@@ -164,9 +169,9 @@ export default function MonthlyResultsPage() {
         toast.error(json.error || "Không thể tải kết quả tháng");
       }
     } catch (err: any) {
-      toast.error("Lỗi kết nối: " + err.message);
+      if (seq === requestSeq.current) toast.error("Lỗi kết nối: " + err.message);
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
   }, []);
 
@@ -184,7 +189,8 @@ export default function MonthlyResultsPage() {
       setLastSyncAt(json.syncedAt || new Date().toISOString());
       toast.success(
         `Đã đồng bộ ${json.taskCount || 0} nhiệm vụ, ${json.workItemCount || 0} đầu việc kế hoạch` +
-          (json.participantCount ? ` và ${json.participantCount} phần việc phối hợp` : ""),
+          (json.participantCount ? ` và ${json.participantCount} phần việc phối hợp` : "") +
+          (json.personCount ? ` cho ${json.personCount} cán bộ` : ""),
       );
       await fetchData(year, month, personId);
     } catch (err: any) {
@@ -195,9 +201,11 @@ export default function MonthlyResultsPage() {
   };
 
   useEffect(() => {
+    // Chờ xác định phạm vi mặc định (lãnh đạo → Tất cả cán bộ) trước khi tải.
+    if (canPickPerson && !didInitScope) return;
     fetchData(year, month, personId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [year, month]);
+  }, [year, month, personId, canPickPerson, didInitScope]);
 
   useEffect(() => {
     fetch("/api/auth/me")
@@ -219,6 +227,14 @@ export default function MonthlyResultsPage() {
       })
       .catch(() => {});
   }, [canPickPerson]);
+
+  useEffect(() => {
+    if (didInitScope || !canPickPerson) return;
+    setDidInitScope(true);
+    // Lãnh đạo mở KQ tháng mặc định xem toàn đơn vị để không thấy trang trống.
+    setPersonId("ALL");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canPickPerson, didInitScope]);
 
   const searchProducts = async (q: string) => {
     setPSearch(q);
@@ -514,10 +530,11 @@ export default function MonthlyResultsPage() {
         {canPickPerson && (
           <select
             value={personId}
-            onChange={(e) => { setPersonId(e.target.value); fetchData(year, month, e.target.value); }}
+            onChange={(e) => setPersonId(e.target.value)}
             className="h-9 max-w-xs rounded-md border border-v5-line bg-v5-surface px-2 text-[12px] text-v5-ink"
           >
             <option value="">Cán bộ của tôi</option>
+            <option value="ALL">Tất cả cán bộ</option>
             {people.map((p) => <option key={p.id} value={p.id}>{p.fullName}</option>)}
           </select>
         )}
@@ -846,6 +863,7 @@ export default function MonthlyResultsPage() {
         <table className="w-full text-[12px] min-w-[1000px]">
           <thead>
             <tr className="bg-v5-bg text-v5-ink text-[11px] uppercase tracking-wide">
+              {isAllPersons && <th className="py-2.5 px-3 text-left">Cán bộ</th>}
               <th className="py-2.5 px-3 text-left">Nhiệm vụ / Sản phẩm</th>
               <th className="py-2.5 px-3 text-left">Mã SP · Hệ số</th>
               <th className="py-2.5 px-3 text-right">Giao</th>
@@ -857,6 +875,11 @@ export default function MonthlyResultsPage() {
           <tbody className="divide-y divide-v5-line">
             {visibleItems.map((it) => (
               <tr key={it.id} className="hover:bg-v5-bg">
+                {isAllPersons && (
+                  <td className="py-2.5 px-3 align-top">
+                    <div className="font-semibold text-v5-ink">{it.person?.fullName || "—"}</div>
+                  </td>
+                )}
                 <td className="py-2.5 px-3">
                   <div className="font-semibold text-v5-ink">{it.title}</div>
                   {it.subjectKind === "TASK_COLLABORATOR" && (

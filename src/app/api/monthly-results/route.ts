@@ -40,15 +40,47 @@ export async function GET(req: NextRequest) {
     const month = parseInt(searchParams.get("month") || String(now.getMonth() + 1), 10);
     if (month < 1 || month > 12) return jsonError("Tháng không hợp lệ", 400);
 
-    const target = await resolveTargetPerson(user, searchParams.get("personId"));
-    if (!target.ok) return jsonError("Bạn không có quyền xem kết quả của cán bộ này", 403);
+    const requestedPersonId = searchParams.get("personId");
+    const isAllPersons = requestedPersonId === "ALL";
 
-    // Đồng bộ nhiệm vụ và đầu việc kế hoạch vào KQ tháng trước khi đọc.
-    await syncMonthlyResultsFromTasks(target.personId, year, month);
-    await syncMonthlyResultsFromWorkItems(target.personId, year, month);
+    // Chế độ "Tất cả cán bộ" cho lãnh đạo: xem KQ tháng của toàn đơn vị trong phạm vi.
+    let personIds: string[] = [];
+    let targetPersonId: string | null = null;
+
+    if (isAllPersons) {
+      const authorizedUnits = await getAuthorizedUnitIds(user);
+      const canViewAll =
+        user.role === "UNIT_LEADER" ||
+        user.role === "DEPARTMENT_LEADER" ||
+        authorizedUnits === "ALL";
+      if (!canViewAll) {
+        return jsonError("Bạn không có quyền xem KQ tháng của toàn đơn vị", 403);
+      }
+      const persons = await prisma.person.findMany({
+        where:
+          authorizedUnits === "ALL"
+            ? { status: "ACTIVE" }
+            : {
+                status: "ACTIVE",
+                assignments: { some: { unitId: { in: authorizedUnits } } },
+              },
+        select: { id: true },
+      });
+      personIds = persons.map((person) => person.id);
+    } else {
+      const target = await resolveTargetPerson(user, requestedPersonId);
+      if (!target.ok) return jsonError("Bạn không có quyền xem kết quả của cán bộ này", 403);
+      targetPersonId = target.personId;
+      personIds = [target.personId];
+
+      // Đồng bộ nhiệm vụ, đầu việc kế hoạch và phần việc phối hợp trước khi đọc.
+      await syncMonthlyResultsFromTasks(target.personId, year, month);
+      await syncMonthlyResultsFromWorkItems(target.personId, year, month);
+      await syncMonthlyResultsFromParticipants(target.personId, year, month);
+    }
 
     const items = await prisma.monthlyWorkResult.findMany({
-      where: { personId: target.personId, periodYear: year, periodMonth: month },
+      where: { personId: { in: personIds }, periodYear: year, periodMonth: month },
       include: {
         productItem: { select: { id: true, code: true, sourceStt: true, taskName: true, outputProduct: true, convertFactor: true, version: { select: { status: true } } } },
         person: { select: { id: true, fullName: true } },
@@ -135,11 +167,12 @@ export async function GET(req: NextRequest) {
     const period = await prisma.reportingPeriod.findFirst({
       where: { type: "MONTH", title: { contains: `Tháng ${month}/${year}` } },
     });
-    const draftItems = period
-      ? await prisma.personalWorkItem.findMany({
-          where: {
-            personId: target.personId,
-            periodId: period.id,
+    const draftItems =
+      !isAllPersons && targetPersonId && period
+        ? await prisma.personalWorkItem.findMany({
+            where: {
+              personId: targetPersonId,
+              periodId: period.id,
             // F11/F12: chỉ công việc ĐÃ được lãnh đạo xác nhận mới sẵn sàng ghi nhận
             // kết quả tháng. Công việc còn đang thực hiện / đang chờ duyệt chưa đủ điều kiện.
             reviewState: "CONFIRMED",
@@ -189,18 +222,22 @@ export async function GET(req: NextRequest) {
     });
 
     const syncedAt = new Date().toISOString();
-    const lastManualSync = await prisma.auditEvent.findFirst({
-      where: {
-        action: "MONTHLY_RESULTS_SYNC",
-        resourceType: "MonthlyWorkResult",
-        resourceId: target.personId,
-      },
-      orderBy: { timestamp: "desc" },
-      select: { timestamp: true },
-    });
+    const lastManualSync = targetPersonId
+      ? await prisma.auditEvent.findFirst({
+          where: {
+            action: "MONTHLY_RESULTS_SYNC",
+            resourceType: "MonthlyWorkResult",
+            resourceId: targetPersonId,
+          },
+          orderBy: { timestamp: "desc" },
+          select: { timestamp: true },
+        })
+      : null;
 
     return NextResponse.json({
       success: true,
+      scope: isAllPersons ? "ALL" : "PERSON",
+      personCount: personIds.length,
       data: itemsWithState,
       drafts,
       syncedAt,
@@ -219,7 +256,9 @@ export async function GET(req: NextRequest) {
       // YC-33 — tính điểm BẢNG 1 bằng bộ máy tính thuần (decimal-safe, có trạng thái).
       // Hệ số lấy đúng nguồn: sản phẩm QĐ1277 → productItem; đầu việc TX → catalogEntry;
       // đã chốt → factorSnapshot. Thiếu căn cứ → KHÔNG ra điểm (INSUFFICIENT_DATA).
-      scorePreview: (await buildMonthlyScorePreview(items as any, target.personId, year, month)),
+      scorePreview: isAllPersons
+        ? null
+        : await buildMonthlyScorePreview(items as any, targetPersonId!, year, month),
     });
   } catch (error: any) {
     return jsonError("Lỗi khi tải kết quả tháng: " + error.message, 500);
@@ -240,6 +279,66 @@ export async function POST(req: NextRequest) {
       const year = Number(body.year || body.periodYear) || now.getFullYear();
       const month = Number(body.month || body.periodMonth) || now.getMonth() + 1;
       if (month < 1 || month > 12) return jsonError("Tháng không hợp lệ", 400);
+
+      // Đồng bộ toàn đơn vị (dành cho lãnh đạo).
+      if (body.personId === "ALL") {
+        const authorizedUnits = await getAuthorizedUnitIds(user);
+        const canSyncAll =
+          user.role === "UNIT_LEADER" ||
+          user.role === "DEPARTMENT_LEADER" ||
+          authorizedUnits === "ALL";
+        if (!canSyncAll) {
+          return jsonError("Bạn không có quyền đồng bộ KQ tháng của toàn đơn vị", 403);
+        }
+        const persons = await prisma.person.findMany({
+          where:
+            authorizedUnits === "ALL"
+              ? { status: "ACTIVE" }
+              : {
+                  status: "ACTIVE",
+                  assignments: { some: { unitId: { in: authorizedUnits } } },
+                },
+          select: { id: true },
+        });
+
+        let taskCount = 0;
+        let workItemCount = 0;
+        let participantCount = 0;
+        for (const person of persons) {
+          const taskSync = await syncMonthlyResultsFromTasks(person.id, year, month);
+          const workSync = await syncMonthlyResultsFromWorkItems(person.id, year, month);
+          const participantSync = await syncMonthlyResultsFromParticipants(person.id, year, month);
+          taskCount += taskSync.processed;
+          workItemCount += workSync.processed;
+          participantCount += participantSync.processed;
+        }
+        const syncedAt = new Date().toISOString();
+
+        await recordAuditEvent({
+          actorId: user.id,
+          action: "MONTHLY_RESULTS_SYNC",
+          resourceType: "MonthlyWorkResult",
+          newData: {
+            year,
+            month,
+            taskCount,
+            workItemCount,
+            participantCount,
+            personCount: persons.length,
+            source: "MANUAL_ALL",
+          },
+        });
+
+        return NextResponse.json({
+          success: true,
+          syncedAt,
+          personCount: persons.length,
+          taskCount,
+          workItemCount,
+          participantCount,
+        });
+      }
+
       const target = await resolveTargetPerson(user, body.personId);
       if (!target.ok) return jsonError("Bạn không có quyền đồng bộ kết quả cho cán bộ này", 403);
 
