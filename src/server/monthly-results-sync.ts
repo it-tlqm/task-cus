@@ -283,3 +283,119 @@ export async function syncMonthlyResultsFromWorkItems(
   }
   return { processed: items.length };
 }
+
+/**
+ * Đồng bộ phần việc phối hợp ĐÃ ĐƯỢC XÁC NHẬN vào KQ tháng của người phối hợp.
+ *
+ * Chỉ lấy vai trò COLLABORATOR với trạng thái ACCEPTED — đây chính là bước xác nhận
+ * của người chủ trì/lãnh đạo trước khi phần việc được ghi nhận.
+ * Không gán số lượng/hệ số để không làm thay đổi điểm QĐ1277 của người chủ trì.
+ */
+export async function syncMonthlyResultsFromParticipants(
+  personId: string,
+  year: number,
+  month: number
+): Promise<{ processed: number }> {
+  const start = new Date(year, month - 1, 1, 0, 0, 0, 0);
+  const end = new Date(year, month, 0, 23, 59, 59, 999);
+
+  const parts = await prisma.taskParticipantResult.findMany({
+    where: {
+      personId,
+      role: "COLLABORATOR",
+      partStatus: "ACCEPTED",
+      task: {
+        status: { not: "CANCELED" },
+        OR: [
+          { currentDeadline: { gte: start, lte: end } },
+          { completedDate: { gte: start, lte: end } },
+        ],
+      },
+    },
+    select: {
+      id: true,
+      taskId: true,
+      partResultText: true,
+      partCompletedOn: true,
+      submittedById: true,
+      decidedById: true,
+      task: {
+        select: {
+          title: true,
+          actualResultText: true,
+          currentDeadline: true,
+          completedDate: true,
+        },
+      },
+    },
+  });
+
+  const keepIds = new Set(parts.map((part) => part.id));
+
+  for (const part of parts) {
+    const idempotencyKey = `task-collab:${part.id}:${year}-${month}`;
+    const existing = await prisma.monthlyWorkResult.findFirst({
+      where: {
+        personId,
+        OR: [
+          { idempotencyKey },
+          { subjectKind: "TASK_COLLABORATOR", subjectId: part.id },
+        ],
+      },
+      select: { id: true },
+    });
+
+    const data = {
+      taskId: part.taskId,
+      title: part.task.title,
+      outputText: part.partResultText || part.task.actualResultText || part.task.title,
+      assignedQty: null,
+      completedQty: null,
+      dueDate: part.task.currentDeadline,
+      completedDate: part.partCompletedOn || part.task.completedDate,
+      factorSnapshot: null,
+      lateCount: 0,
+      reworkCount: 0,
+      productItemId: null,
+      workItemId: null,
+      needsReview: false,
+      subjectKind: "TASK_COLLABORATOR",
+      subjectId: part.id,
+      notes: "Phần việc phối hợp đã được xác nhận",
+      createdById: part.submittedById || part.decidedById || personId,
+    };
+
+    if (existing) {
+      await prisma.monthlyWorkResult.update({ where: { id: existing.id }, data });
+    } else {
+      await prisma.monthlyWorkResult.create({
+        data: {
+          ...data,
+          personId,
+          periodYear: year,
+          periodMonth: month,
+          idempotencyKey,
+        },
+      });
+    }
+  }
+
+  // Phần việc bị trả lại/thu hồi (không còn ACCEPTED) thì gỡ khỏi KQ tháng.
+  const synced = await prisma.monthlyWorkResult.findMany({
+    where: {
+      personId,
+      periodYear: year,
+      periodMonth: month,
+      subjectKind: "TASK_COLLABORATOR",
+    },
+    select: { id: true, subjectId: true },
+  });
+  const staleIds = synced
+    .filter((row) => !row.subjectId || !keepIds.has(row.subjectId))
+    .map((row) => row.id);
+  if (staleIds.length) {
+    await prisma.monthlyWorkResult.deleteMany({ where: { id: { in: staleIds } } });
+  }
+
+  return { processed: parts.length };
+}

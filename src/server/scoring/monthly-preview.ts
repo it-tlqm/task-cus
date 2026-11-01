@@ -16,6 +16,8 @@ export interface MonthlyScoreItemLike {
   title: string;
   workItemId?: string | null;
   taskId?: string | null;
+  /** Phần việc phối hợp chỉ ghi nhận, không tính điểm QĐ1277. */
+  subjectKind?: string | null;
   assignedQty?: number | null;
   completedQty?: number | null;
   dueDate?: Date | string | null;
@@ -77,6 +79,9 @@ export function buildMonthlyScorePreview(
   const skipped: string[] = [];
 
   for (const it of items) {
+    // Phần việc phối hợp đã xác nhận: ghi nhận trong KQ tháng nhưng không đưa vào Bảng 1
+    // vì không có sản phẩm/hệ số QĐ1277 — tránh làm sai lệch điểm của người phối hợp.
+    if (it.subjectKind === "TASK_COLLABORATOR") continue;
     if (it.workItemId) {
       if (seenWorkItem.has(it.workItemId)) {
         skipped.push(`Bỏ qua bản ghi trùng đầu việc: "${it.title}"`);

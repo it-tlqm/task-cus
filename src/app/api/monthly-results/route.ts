@@ -4,7 +4,11 @@ import { authenticateRequest } from "@/server/auth";
 import { getAuthorizedUnitIds, jsonError } from "@/server/guard";
 import { advisoryLock } from "@/server/idempotency";
 import { buildMonthlyScorePreview } from "@/server/scoring/monthly-preview";
-import { syncMonthlyResultsFromTasks, syncMonthlyResultsFromWorkItems } from "@/server/monthly-results-sync";
+import {
+  syncMonthlyResultsFromTasks,
+  syncMonthlyResultsFromWorkItems,
+  syncMonthlyResultsFromParticipants,
+} from "@/server/monthly-results-sync";
 import { recordAuditEvent } from "@/server/audit";
 
 // YC-12: kết quả sản phẩm thực tế theo tháng. Chưa chấm điểm (YC-14) — chỉ số liệu thô.
@@ -81,6 +85,8 @@ export async function GET(req: NextRequest) {
     let assignedRaw = 0, completedRaw = 0, assignedConv = 0, completedConv = 0;
     let unmapped = 0, missingFields = 0, lateTotal = 0, reworkTotal = 0;
     for (const it of items) {
+      // Phần việc phối hợp: chỉ ghi nhận, không tính vào số lượng/độ đầy đủ của Bảng 1.
+      if (it.subjectKind === "TASK_COLLABORATOR") continue;
       const f = it.factorSnapshot ?? it.productItem?.convertFactor ?? null;
       assignedRaw += it.assignedQty || 0;
       completedRaw += it.completedQty || 0;
@@ -97,6 +103,9 @@ export async function GET(req: NextRequest) {
     // --- V3.0.2/0.3: phan biet DU THAO (chua du dieu kien) va DIEM CHINH THUC ---
     // Khong sua bo may tinh diem (bang1.ts) — chi gan nhan tren lop ket qua thang.
     const itemsWithState = items.map((it: any) => {
+      if (it.subjectKind === "TASK_COLLABORATOR") {
+        return { ...it, officialState: "COLLABORATOR", officialReady: false };
+      }
       const sps = it.workItem?.linkedProducts || [];
       const spsPending = sps.filter((p: any) => p.reviewState !== "CONFIRMED");
       const reviewState = it.workItem?.reviewState || "DRAFT";
@@ -236,6 +245,7 @@ export async function POST(req: NextRequest) {
 
       const taskSync = await syncMonthlyResultsFromTasks(target.personId, year, month);
       const workSync = await syncMonthlyResultsFromWorkItems(target.personId, year, month);
+      const participantSync = await syncMonthlyResultsFromParticipants(target.personId, year, month);
       const syncedAt = new Date().toISOString();
 
       await recordAuditEvent({
@@ -248,6 +258,7 @@ export async function POST(req: NextRequest) {
           month,
           taskCount: taskSync.processed,
           workItemCount: workSync.processed,
+          participantCount: participantSync.processed,
           source: "MANUAL",
         },
       });
@@ -257,6 +268,7 @@ export async function POST(req: NextRequest) {
         syncedAt,
         taskCount: taskSync.processed,
         workItemCount: workSync.processed,
+        participantCount: participantSync.processed,
       });
     }
 

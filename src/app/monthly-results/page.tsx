@@ -29,6 +29,8 @@ interface MonthlyItem {
   needsReview: boolean;
   notes: string | null;
   taskId: string | null;
+  subjectKind?: string | null;
+  subjectId?: string | null;
   productItem: { id: string; code: string; sourceStt: string | null; taskName: string; outputProduct: string | null; convertFactor: number | null } | null;
   // YC-23: đầu việc thực tế trong kế hoạch cá nhân được liên kết (chống ghi trùng)
   workItem: {
@@ -181,7 +183,8 @@ export default function MonthlyResultsPage() {
       if (!res.ok) throw new Error(json.error || "Không đồng bộ được kết quả tháng");
       setLastSyncAt(json.syncedAt || new Date().toISOString());
       toast.success(
-        `Đã đồng bộ ${json.taskCount || 0} nhiệm vụ và ${json.workItemCount || 0} đầu việc kế hoạch`,
+        `Đã đồng bộ ${json.taskCount || 0} nhiệm vụ, ${json.workItemCount || 0} đầu việc kế hoạch` +
+          (json.participantCount ? ` và ${json.participantCount} phần việc phối hợp` : ""),
       );
       await fetchData(year, month, personId);
     } catch (err: any) {
@@ -856,7 +859,13 @@ export default function MonthlyResultsPage() {
               <tr key={it.id} className="hover:bg-v5-bg">
                 <td className="py-2.5 px-3">
                   <div className="font-semibold text-v5-ink">{it.title}</div>
-                  {it.officialReady ? (
+                  {it.subjectKind === "TASK_COLLABORATOR" && (
+                    <span className="mt-1 inline-flex items-center gap-1 rounded bg-v5-accent-soft px-1.5 py-0.5 text-[11px] font-semibold text-v5-accent">
+                      <V5Icon name="handshake" className="text-[13px]" />
+                      Phần việc phối hợp đã xác nhận
+                    </span>
+                  )}
+                  {it.subjectKind !== "TASK_COLLABORATOR" && (it.officialReady ? (
                     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 mt-1 rounded bg-v5-success-soft text-v5-success text-[11px] font-semibold" data-testid={`mr-official-${it.id}`}>
                       <V5Icon name="verified" className="text-[13px]" />
                       Đủ điều kiện tổng hợp chính thức
@@ -866,7 +875,7 @@ export default function MonthlyResultsPage() {
                       <V5Icon name="edit_note" className="text-[13px]" />
                       DỰ THẢO — chưa đủ điều kiện tổng hợp chính thức
                     </span>
-                  )}
+                  ))}
                   {it.outputText && <div className="text-v5-muted text-[12px]">{it.outputText}</div>}
                   {it.workItem && (
                     <div className="mt-1 flex flex-wrap items-center gap-1">
