@@ -399,10 +399,10 @@ export default function V5EntryPage() {
     if (!data || copying) return;
     setCopying(true);
     try {
-      const prevDate = shiftPeriodAnchor("DAY", date, -1);
       const responses = await Promise.all(
         ENTRY_PERIODS.map(async (period) => {
-          const res = await fetch(`/api/metrics/entries?date=${prevDate}&entryPeriod=${period}`, {
+          const prevAnchor = shiftPeriodAnchor(period, date, -1);
+          const res = await fetch(`/api/metrics/entries?date=${prevAnchor}&entryPeriod=${period}`, {
             cache: "no-store",
           });
           const json = await res.json().catch(() => ({}));
@@ -411,12 +411,19 @@ export default function V5EntryPage() {
         })
       );
 
-      const previous = new Map<string, number | null>();
+      const previous = new Map<string, { periodValue: number | null; cumulative: number | null }>();
       for (const response of responses) {
         for (const group of response.groups || []) {
           for (const metric of group.metrics) {
             for (const value of metric.values) {
-              previous.set(`${metric.id}|${value.classificationId}`, value.enteredValueBase ?? value.valueBase);
+              const periodValue = value.enteredValueBase ?? value.valueBase;
+              const cumulative =
+                value.valueBase == null
+                  ? null
+                  : metric.inputMode === "CUMULATIVE"
+                    ? value.valueBase
+                    : (value.openingBalanceBase ?? 0) + value.valueBase;
+              previous.set(`${metric.id}|${value.classificationId}`, { periodValue, cumulative });
             }
           }
         }
@@ -429,9 +436,17 @@ export default function V5EntryPage() {
             if (!value.canEdit) continue;
             const key = `${metric.id}|${value.classificationId}`;
             if ((values[key] || "").trim() !== "") continue;
-            const previousValue = previous.get(key);
-            if (previousValue === null || previousValue === undefined) continue;
-            updates[key] = baseToInput(previousValue, metric);
+            const mode = modes[key] || "INCREMENTAL";
+            if (mode === "CUMULATIVE") {
+              // Lũy kế đầu kỳ hiện tại = số lũy kế cuối kỳ trước.
+              const carry = value.openingBalanceBase ?? previous.get(key)?.cumulative ?? null;
+              if (carry === null || carry === undefined) continue;
+              updates[key] = baseToInput(carry, metric);
+            } else {
+              const previousValue = previous.get(key)?.periodValue;
+              if (previousValue === null || previousValue === undefined) continue;
+              updates[key] = baseToInput(previousValue, metric);
+            }
           }
         }
       }
