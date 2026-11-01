@@ -143,7 +143,7 @@ export async function GET(req: NextRequest) {
     const attendancePersonIds = new Set(attendancePeople.map((person) => person.id));
     const sheetIds = sheets.map((sheet) => sheet.id);
 
-    const [rawEntries, rawGrades, handovers, leaves] = await Promise.all([
+    const [rawEntries, rawGrades, rawHandovers, leaves] = await Promise.all([
       sheetIds.length
         ? prisma.attendanceEntry.findMany({
             where: { sheetId: { in: sheetIds } },
@@ -166,7 +166,7 @@ export async function GET(req: NextRequest) {
         : [],
       prisma.attendanceHandover.findMany({
         where: {
-          unitId: rootUnitId,
+          unitId: { in: rootScope.ids },
           date: { gte: startOfMonth(year, month), lte: endOfMonth(year, month) },
         },
         orderBy: { date: "asc" },
@@ -200,6 +200,17 @@ export async function GET(req: NextRequest) {
       if (!current || grade.updatedAt > current.updatedAt) gradeByPerson.set(grade.personId, grade);
     }
     const grades = Array.from(gradeByPerson.values());
+
+    // Gộp bàn giao từ các đơn vị con; cùng ngày thì lấy bản ghi cập nhật mới nhất.
+    const handoverByDate = new Map<string, (typeof rawHandovers)[number]>();
+    for (const handover of rawHandovers) {
+      const key = isoDate(handover.date);
+      const current = handoverByDate.get(key);
+      if (!current || handover.updatedAt > current.updatedAt) handoverByDate.set(key, handover);
+    }
+    const handovers = Array.from(handoverByDate.values()).sort(
+      (a, b) => a.date.getTime() - b.date.getTime(),
+    );
 
     const sheet =
       sheets.find((item) => item.unitId === selectedUnitId) ||
