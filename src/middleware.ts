@@ -29,7 +29,13 @@ const PUBLIC_EXACT_PATHS = new Set([
 const PUBLIC_PREFIXES = ["/_next", "/images", "/fonts"];
 
 // Danh sách API công khai hoặc tự xử lý kiểm tra — cũng so khớp CHÍNH XÁC.
-const PUBLIC_API_PATHS = new Set(["/api/auth/login", "/api/auth/me", "/api/health"]);
+// `/api/cron/reminders` tự kiểm tra CRON_SECRET trong route (Vercel Cron không có JWT).
+const PUBLIC_API_PATHS = new Set([
+  "/api/auth/login",
+  "/api/auth/me",
+  "/api/health",
+  "/api/cron/reminders",
+]);
 
 /** `/login/` tương đương `/login`; không nới rộng sang `/login-abc`. */
 function normalizePath(pathname: string): string {

@@ -13,7 +13,7 @@ export interface CreateNotificationInput {
   content: string;
   tag?: string;
   tagType?: "danger" | "primary" | "success" | "warning";
-  entityType?: "TASK" | "PLAN" | "DEADLINE_REQUEST" | "ROUTINE" | "FEEDBACK" | "ATTENDANCE";
+  entityType?: "TASK" | "PLAN" | "DEADLINE_REQUEST" | "ROUTINE" | "FEEDBACK" | "ATTENDANCE" | "METRIC";
   entityId?: string;
   actionUrl: string;
   actionLabel?: string;
