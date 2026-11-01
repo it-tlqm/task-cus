@@ -176,13 +176,17 @@ export async function GET(req: NextRequest) {
       ? dateOnlyFromStr(period.start)
       : entryDate;
     const openingBalanceByKey = new Map<string, number>();
+    const isDemoUser = (user.personCode || "").toUpperCase().startsWith("DEMO");
     if (periodStartDate) {
       for (const m of loadedMetrics) {
         if (m.valueKind !== "FLOW") continue;
         const classes = classesByMetric.get(m.id) || [];
         const lines = classes.length > 0 ? classes : [{ id: "", label: "" }];
         for (const ln of lines) {
-          const base = await periodOpeningBalance(m, ln.id, periodStartDate);
+          // Người thật: chỉ tính mốc REAL để khớp với lúc lưu (bỏ qua DEMO).
+          const base = await periodOpeningBalance(m, ln.id, periodStartDate, {
+            realOnly: !isDemoUser,
+          });
           openingBalanceByKey.set(entryKey(m.id, ln.id), Number(base));
         }
       }
