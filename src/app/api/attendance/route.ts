@@ -107,65 +107,104 @@ export async function GET(req: NextRequest) {
     const resolved = await resolveUnitId(user, searchParams.get("unitId"));
     if (!resolved.unitId) return jsonError(resolved.error || "Không xác định được đơn vị", 403);
 
-    const scope = await getUnitScope(resolved.unitId);
+    const selectedUnitId = resolved.unitId;
+    const selectedScope = await getUnitScope(selectedUnitId);
+    const rootUnitId = await getRootUnitId(selectedUnitId);
+    const rootScope = await getUnitScope(rootUnitId);
 
-    const [unit, people, sheet] = await Promise.all([
-      prisma.orgUnit.findUnique({ where: { id: resolved.unitId }, select: { id: true, name: true, code: true } }),
+    const [unit, people, sheets] = await Promise.all([
+      prisma.orgUnit.findUnique({ where: { id: selectedUnitId }, select: { id: true, name: true, code: true } }),
       prisma.person.findMany({
-        where: scope.isRoot
+        where: selectedScope.isRoot
           ? { status: "ACTIVE" }
           : {
               status: "ACTIVE",
-              assignments: { some: { unitId: { in: scope.ids } } },
+              assignments: { some: { unitId: { in: selectedScope.ids } } },
             },
         select: {
           id: true,
           code: true,
           fullName: true,
           assignments: {
-            where: { unitId: { in: scope.ids } },
+            where: { unitId: { in: selectedScope.ids } },
             select: { position: { select: { title: true } } },
           },
         },
         orderBy: { fullName: "asc" },
       }),
-      prisma.attendanceSheet.findUnique({
-        where: { unitId_month_year: { unitId: resolved.unitId, month, year } },
+      prisma.attendanceSheet.findMany({
+        where: { unitId: { in: rootScope.ids }, month, year },
+        select: { id: true, unitId: true, status: true, updatedAt: true },
       }),
     ]);
 
     const excludedIds = await getAttendanceExcludedPersonIds(people.map((person) => person.id));
     const attendancePeople = people.filter((person) => !excludedIds.has(person.id));
+    const attendancePersonIds = new Set(attendancePeople.map((person) => person.id));
+    const sheetIds = sheets.map((sheet) => sheet.id);
 
-    const [entries, grades, handovers, leaves] = sheet
-      ? await Promise.all([
-          prisma.attendanceEntry.findMany({
-            where: { sheetId: sheet.id },
-            select: { id: true, personId: true, date: true, symbol: true, note: true },
-          }),
-          prisma.attendanceGrade.findMany({
-            where: { sheetId: sheet.id },
-            select: { personId: true, grade: true, reason: true },
-          }),
-          prisma.attendanceHandover.findMany({
-            where: {
-              unitId: resolved.unitId,
-              date: { gte: startOfMonth(year, month), lte: endOfMonth(year, month) },
+    const [rawEntries, rawGrades, handovers, leaves] = await Promise.all([
+      sheetIds.length
+        ? prisma.attendanceEntry.findMany({
+            where: { sheetId: { in: sheetIds } },
+            select: {
+              id: true,
+              sheetId: true,
+              personId: true,
+              date: true,
+              symbol: true,
+              note: true,
+              updatedAt: true,
             },
-            orderBy: { date: "asc" },
-          }),
-          prisma.leaveRequest.findMany({
-            where: {
-              status: "APPROVED",
-              personId: { in: attendancePeople.map((person) => person.id) },
-              startDate: { lte: endOfMonth(year, month) },
-              endDate: { gte: startOfMonth(year, month) },
-            },
-            select: { personId: true, type: true, startDate: true, endDate: true, reason: true },
-            orderBy: { startDate: "asc" },
-          }),
-        ])
-      : [[], [], [], []];
+          })
+        : [],
+      sheetIds.length
+        ? prisma.attendanceGrade.findMany({
+            where: { sheetId: { in: sheetIds } },
+            select: { id: true, sheetId: true, personId: true, grade: true, reason: true, updatedAt: true },
+          })
+        : [],
+      prisma.attendanceHandover.findMany({
+        where: {
+          unitId: rootUnitId,
+          date: { gte: startOfMonth(year, month), lte: endOfMonth(year, month) },
+        },
+        orderBy: { date: "asc" },
+      }),
+      prisma.leaveRequest.findMany({
+        where: {
+          status: "APPROVED",
+          personId: { in: attendancePeople.map((person) => person.id) },
+          startDate: { lte: endOfMonth(year, month) },
+          endDate: { gte: startOfMonth(year, month) },
+        },
+        select: { personId: true, type: true, startDate: true, endDate: true, reason: true },
+        orderBy: { startDate: "asc" },
+      }),
+    ]);
+
+    // Gộp dữ liệu từ mọi sheet trong cây đơn vị (dữ liệu cũ có thể nằm ở sheet bộ phận).
+    const entryByKey = new Map<string, (typeof rawEntries)[number]>();
+    for (const entry of rawEntries) {
+      if (!attendancePersonIds.has(entry.personId)) continue;
+      const key = `${entry.personId}|${isoDate(entry.date)}`;
+      const current = entryByKey.get(key);
+      if (!current || entry.updatedAt > current.updatedAt) entryByKey.set(key, entry);
+    }
+    const entries = Array.from(entryByKey.values());
+
+    const gradeByPerson = new Map<string, (typeof rawGrades)[number]>();
+    for (const grade of rawGrades) {
+      if (!attendancePersonIds.has(grade.personId)) continue;
+      const current = gradeByPerson.get(grade.personId);
+      if (!current || grade.updatedAt > current.updatedAt) gradeByPerson.set(grade.personId, grade);
+    }
+    const grades = Array.from(gradeByPerson.values());
+
+    const sheet =
+      sheets.find((item) => item.unitId === selectedUnitId) ||
+      sheets.find((item) => item.unitId === rootUnitId) ||
+      null;
 
     const isDuty = (await getDutyUnitId(user.personId)) === resolved.unitId;
     return NextResponse.json({
@@ -213,9 +252,10 @@ export async function POST(req: NextRequest) {
 
     const resolved = await resolveUnitId(user, body.unitId);
     if (!resolved.unitId) return jsonError(resolved.error || "Không xác định được đơn vị", 403);
-    // Bàn giao chấm công luôn lưu ở đơn vị gốc để người trực nhận phạm vi toàn đơn vị.
-    let unitId = resolved.unitId;
-    if (action === "handover") unitId = await getRootUnitId(unitId);
+    // Bàn giao và sheet chấm công luôn lưu ở đơn vị gốc; bộ phận chỉ là bộ lọc người.
+    const selectedUnitId = resolved.unitId;
+    const sheetUnitId = await getRootUnitId(selectedUnitId);
+    const unitId = action === "handover" ? sheetUnitId : selectedUnitId;
     const scope = await getUnitScope(unitId);
 
     // Bàn giao: mọi tài khoản đã đăng nhập đều được gán/đổi.
@@ -227,9 +267,9 @@ export async function POST(req: NextRequest) {
     }
 
     const sheet = await prisma.attendanceSheet.upsert({
-      where: { unitId_month_year: { unitId, month, year } },
+      where: { unitId_month_year: { unitId: sheetUnitId, month, year } },
       update: {},
-      create: { unitId, month, year, createdById: user.personId },
+      create: { unitId: sheetUnitId, month, year, createdById: user.personId },
     });
 
     if (["mark_all", "copy_day", "apply_leaves", "clear_day"].includes(action)) {
