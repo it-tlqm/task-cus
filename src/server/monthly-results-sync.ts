@@ -13,7 +13,7 @@ export async function syncMonthlyResultsFromTasks(
   personId: string,
   year: number,
   month: number
-): Promise<void> {
+): Promise<{ processed: number }> {
   const start = new Date(year, month - 1, 1, 0, 0, 0, 0);
   const end = new Date(year, month, 0, 23, 59, 59, 999);
 
@@ -133,7 +133,8 @@ export async function syncMonthlyResultsFromTasks(
     // Hoàn thành thì ghi 1, chưa hoàn thành thì để trống để không tính vào điểm.
     const assignedQty = task.assignedQty ?? task.workItem?.assignedQty ?? 1;
     const completedQty =
-      task.completedQty ?? (task.status === "DONE" ? assignedQty : null);
+      task.completedQty ??
+      (task.status === "COMPLETED" || task.status === "DONE" ? assignedQty : null);
 
     const data = {
       taskId: task.id,
@@ -171,6 +172,7 @@ export async function syncMonthlyResultsFromTasks(
       });
     }
   }
+  return { processed: tasks.length };
 }
 
 /**
@@ -182,7 +184,7 @@ export async function syncMonthlyResultsFromWorkItems(
   personId: string,
   year: number,
   month: number
-): Promise<void> {
+): Promise<{ processed: number }> {
   const start = new Date(year, month - 1, 1, 0, 0, 0, 0);
   const end = new Date(year, month, 0, 23, 59, 59, 999);
 
@@ -279,4 +281,5 @@ export async function syncMonthlyResultsFromWorkItems(
       });
     }
   }
+  return { processed: items.length };
 }

@@ -179,10 +179,23 @@ export async function GET(req: NextRequest) {
       };
     });
 
+    const syncedAt = new Date().toISOString();
+    const lastManualSync = await prisma.auditEvent.findFirst({
+      where: {
+        action: "MONTHLY_RESULTS_SYNC",
+        resourceType: "MonthlyWorkResult",
+        resourceId: target.personId,
+      },
+      orderBy: { timestamp: "desc" },
+      select: { timestamp: true },
+    });
+
     return NextResponse.json({
       success: true,
       data: itemsWithState,
       drafts,
+      syncedAt,
+      lastManualSyncAt: lastManualSync?.timestamp.toISOString() || null,
       summary: {
         year, month, totalItems: items.length,
         officialCount: itemsWithState.filter((i: any) => i.officialReady).length,
@@ -212,6 +225,41 @@ export async function POST(req: NextRequest) {
       return jsonError("Quản trị kỹ thuật không được ghi kết quả nghiệp vụ", 403);
     }
     const body = await req.json();
+
+    if (String(body.action || "") === "sync") {
+      const now = new Date();
+      const year = Number(body.year || body.periodYear) || now.getFullYear();
+      const month = Number(body.month || body.periodMonth) || now.getMonth() + 1;
+      if (month < 1 || month > 12) return jsonError("Tháng không hợp lệ", 400);
+      const target = await resolveTargetPerson(user, body.personId);
+      if (!target.ok) return jsonError("Bạn không có quyền đồng bộ kết quả cho cán bộ này", 403);
+
+      const taskSync = await syncMonthlyResultsFromTasks(target.personId, year, month);
+      const workSync = await syncMonthlyResultsFromWorkItems(target.personId, year, month);
+      const syncedAt = new Date().toISOString();
+
+      await recordAuditEvent({
+        actorId: user.id,
+        action: "MONTHLY_RESULTS_SYNC",
+        resourceType: "MonthlyWorkResult",
+        resourceId: target.personId,
+        newData: {
+          year,
+          month,
+          taskCount: taskSync.processed,
+          workItemCount: workSync.processed,
+          source: "MANUAL",
+        },
+      });
+
+      return NextResponse.json({
+        success: true,
+        syncedAt,
+        taskCount: taskSync.processed,
+        workItemCount: workSync.processed,
+      });
+    }
+
     const {
       personId, periodYear, periodMonth, productItemId, workItemId,
       taskId, title, outputText, assignedQty, completedQty,

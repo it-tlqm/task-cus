@@ -91,6 +91,8 @@ export default function MonthlyResultsPage() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [scorePreview, setScorePreview] = useState<ScorePreview | null>(null);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [officialExporting, setOfficialExporting] = useState<string | null>(null);
   const { user, canApprove, isUnitLeader } = usePermissions();
   const canPickPerson = canApprove || isUnitLeader;
@@ -154,6 +156,7 @@ export default function MonthlyResultsPage() {
         setScorePreview(json.scorePreview || null);
         // V3 (F11/F12): công việc đã xác nhận nhưng chưa có hồ sơ kết quả tháng.
         setDrafts(json.drafts || []);
+        setLastSyncAt(json.lastManualSyncAt || json.syncedAt || null);
       } else {
         toast.error(json.error || "Không thể tải kết quả tháng");
       }
@@ -163,6 +166,29 @@ export default function MonthlyResultsPage() {
       setLoading(false);
     }
   }, []);
+
+  const handleSync = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      const res = await fetch("/api/monthly-results", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "sync", year, month, personId }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Không đồng bộ được kết quả tháng");
+      setLastSyncAt(json.syncedAt || new Date().toISOString());
+      toast.success(
+        `Đã đồng bộ ${json.taskCount || 0} nhiệm vụ và ${json.workItemCount || 0} đầu việc kế hoạch`,
+      );
+      await fetchData(year, month, personId);
+    } catch (err: any) {
+      toast.error(err.message || "Không đồng bộ được kết quả tháng");
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   useEffect(() => {
     fetchData(year, month, personId);
@@ -445,7 +471,7 @@ export default function MonthlyResultsPage() {
             <Badge variant="outline">Chưa chấm điểm</Badge>
           </div>
           <p className="mt-1 text-[12px] text-v5-muted">
-            Tự động tổng hợp từ việc được giao và việc tự tạo trong tháng · việc không gắn QĐ1277 vẫn ghi nhận, không tính điểm.
+            Tự động tổng hợp từ việc được giao, việc tự tạo và đầu việc kế hoạch trong tháng · việc không gắn QĐ1277 vẫn ghi nhận, không tính điểm.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -492,6 +518,14 @@ export default function MonthlyResultsPage() {
         <Button variant="outline" size="sm" onClick={() => fetchData(year, month, personId)}>
           <RefreshCw className="h-3.5 w-3.5" /> Tải lại
         </Button>
+        <Button variant="outline" size="sm" onClick={handleSync} disabled={syncing}>
+          <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+          {syncing ? "Đang đồng bộ..." : "Đồng bộ KQ tháng"}
+        </Button>
+        <span className="text-[11px] text-v5-muted">
+          Đồng bộ lần cuối:{" "}
+          {lastSyncAt ? new Date(lastSyncAt).toLocaleString("vi-VN") : "chưa có"}
+        </span>
       </div>
 
       <Card className="p-3">
