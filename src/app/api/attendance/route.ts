@@ -21,8 +21,15 @@ function endOfMonth(year: number, month: number) {
 
 async function resolveUnitId(user: any, requested?: string | null) {
   const authorized = await getAuthorizedUnitIds(user);
-  const unitId = requested || user.unitId || (authorized === "ALL" ? "" : authorized[0]);
+  // Chấm công là toàn đơn vị: lãnh đạo bộ phận cũng mặc định về đơn vị gốc.
+  let rootId: string | null = null;
+  if (user.role === "DEPARTMENT_LEADER") {
+    const root = await prisma.orgUnit.findFirst({ where: { parentId: null }, select: { id: true } });
+    rootId = root?.id || null;
+  }
+  const unitId = requested || rootId || user.unitId || (authorized === "ALL" ? "" : authorized[0]);
   if (!unitId) return { error: "Chưa xác định đơn vị chấm công", unitId: null, authorized };
+  if (rootId && unitId === rootId) return { error: null, unitId, authorized };
   if (authorized !== "ALL" && !authorized.includes(unitId)) {
     return { error: "Bạn không có quyền chấm công cho đơn vị này", unitId: null, authorized };
   }

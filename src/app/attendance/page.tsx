@@ -97,7 +97,9 @@ function dayLabel(year: number, month: number, day: number) {
 }
 
 export default function AttendancePage() {
-  const { user, isUnitLeader, loading: userLoading } = usePermissions();
+  const { user, loading: userLoading } = usePermissions();
+  const canManageAttendance =
+    user?.role === "UNIT_LEADER" || user?.role === "DEPARTMENT_LEADER";
   const now = new Date();
   const [unitId, setUnitId] = useState("");
   const [units, setUnits] = useState<Array<{ id: string; name: string; code?: string }>>([]);
@@ -144,21 +146,42 @@ export default function AttendancePage() {
   }, [month, year, user, unitId]);
 
   useEffect(() => {
-    if (!isUnitLeader && user?.unitId) setUnitId(user.unitId);
-  }, [user?.unitId, isUnitLeader]);
+    if (!canManageAttendance && user?.unitId) setUnitId(user.unitId);
+  }, [user?.unitId, canManageAttendance]);
 
   useEffect(() => {
-    if (!isUnitLeader) return;
+    if (!canManageAttendance) return;
     fetch("/api/org-units/tree", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
-        const list = json?.flatList || [];
-        setUnits(list);
-        const root = list.find((unit: any) => !unit.parentId) || list[0];
+        const list: Array<{ id: string; name: string; code?: string; parentId?: string | null }> =
+          json?.flatList || [];
+        const root = list.find((unit) => !unit.parentId) || list[0];
+
+        // Lãnh đạo bộ phận cũng chấm công toàn đơn vị: chỉ giới hạn danh sách chọn
+        // trong đơn vị gốc + bộ phận của mình và các đơn vị con.
+        let visibleUnits = list;
+        if (user?.role === "DEPARTMENT_LEADER" && user.unitId) {
+          const allowed = new Set<string>();
+          if (root?.id) allowed.add(root.id);
+          allowed.add(user.unitId);
+          const addChildren = (parentId: string) => {
+            for (const unit of list) {
+              if (unit.parentId === parentId && !allowed.has(unit.id)) {
+                allowed.add(unit.id);
+                addChildren(unit.id);
+              }
+            }
+          };
+          addChildren(user.unitId);
+          visibleUnits = list.filter((unit) => allowed.has(unit.id));
+        }
+
+        setUnits(visibleUnits);
         setUnitId((current) => current || root?.id || user?.unitId || "");
       })
       .catch(() => {});
-  }, [isUnitLeader, user?.unitId]);
+  }, [canManageAttendance, user?.role, user?.unitId]);
 
   useEffect(() => {
     if (!userLoading) load();
@@ -455,7 +478,7 @@ export default function AttendancePage() {
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-v5-line bg-v5-surface p-3">
         <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-v5-ink">
           <CalendarDays className="h-4 w-4 text-v5-accent" />
-          {isUnitLeader && units.length > 0 ? (
+          {canManageAttendance && units.length > 0 ? (
             <select
               value={unitId}
               onChange={(event) => setUnitId(event.target.value)}
