@@ -58,6 +58,19 @@ async function getUnitScope(unitId: string) {
   return { ids, isRoot: !!current && !current.parentId };
 }
 
+/** Đơn vị gốc của một đơn vị (đi lên theo parentId). */
+async function getRootUnitId(unitId: string) {
+  const units = await prisma.orgUnit.findMany({ select: { id: true, parentId: true } });
+  let current = units.find((unit) => unit.id === unitId);
+  if (!current) return unitId;
+  while (current.parentId) {
+    const parent = units.find((unit) => unit.id === current!.parentId);
+    if (!parent) break;
+    current = parent;
+  }
+  return current.id;
+}
+
 /** Đơn vị mà người dùng đang là người trực chấm công hôm nay (nếu có). */
 async function getDutyUnitId(personId: string) {
   const today = new Date(`${todayInVietnam()}T00:00:00.000Z`);
@@ -74,7 +87,8 @@ async function getDutyUnitId(personId: string) {
   });
   // Ưu tiên bản ghi hôm nay; nếu chưa có thì lấy người được bàn giao từ hôm qua.
   const todayHandover = handovers.find((h) => h.date.getTime() === today.getTime());
-  return todayHandover?.unitId || handovers[0]?.unitId || null;
+  const unitId = todayHandover?.unitId || handovers[0]?.unitId || null;
+  return unitId ? getRootUnitId(unitId) : null;
 }
 
 export async function GET(req: NextRequest) {
@@ -199,7 +213,9 @@ export async function POST(req: NextRequest) {
 
     const resolved = await resolveUnitId(user, body.unitId);
     if (!resolved.unitId) return jsonError(resolved.error || "Không xác định được đơn vị", 403);
-    const unitId = resolved.unitId;
+    // Bàn giao chấm công luôn lưu ở đơn vị gốc để người trực nhận phạm vi toàn đơn vị.
+    let unitId = resolved.unitId;
+    if (action === "handover") unitId = await getRootUnitId(unitId);
     const scope = await getUnitScope(unitId);
 
     // Bàn giao: mọi tài khoản đã đăng nhập đều được gán/đổi.
