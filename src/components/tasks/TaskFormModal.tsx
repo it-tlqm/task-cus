@@ -259,16 +259,19 @@ export function TaskFormModal({
           progressPercent: 0,
           catalogEntryId: catalogEntry?.id || undefined,
           productItemId: product?.id || undefined,
-          assignedQty:
-            catalogEntry
-              ? assignedQty === ""
-                ? null
-                : Number(assignedQty)
-              : productQty === ""
+          assignedQty: catalogEntry
+            ? assignedQty === ""
+              ? null
+              : Number(assignedQty)
+            : product
+              ? productQty === ""
                 ? undefined
-                : Number(productQty),
+                : Number(productQty)
+              : assignedQty === ""
+                ? undefined
+                : Number(assignedQty),
           quantityUnit:
-            (catalogEntry ? quantityUnit : productUnit).trim() || undefined,
+            (catalogEntry || !product ? quantityUnit : productUnit).trim() || undefined,
           factorSnapshot:
             catalogEntry?.convertFactor ?? product?.convertFactor ?? undefined,
           productQuantity: productQty === "" ? undefined : Number(productQty),
@@ -397,6 +400,33 @@ export function TaskFormModal({
                 onUnitChange={handleLineUnit}
                 onRemove={handleLineRemove}
               />
+              {lines.length === 0 && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] font-semibold text-v5-ink">
+                      Số lượng giao (nếu có)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={assignedQty}
+                      onChange={(e) => setAssignedQty(e.target.value)}
+                      placeholder="VD: 12"
+                      className="h-9 rounded-lg border border-v5-line bg-v5-surface px-3 text-[12px] text-v5-ink focus:outline-none focus:ring-2 focus:ring-v5-accent/10"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] font-semibold text-v5-ink">Đơn vị tính</label>
+                    <input
+                      value={quantityUnit}
+                      onChange={(e) => setQuantityUnit(e.target.value)}
+                      placeholder="hồ sơ, tờ khai, vụ..."
+                      className="h-9 rounded-lg border border-v5-line bg-v5-surface px-3 text-[12px] text-v5-ink focus:outline-none focus:ring-2 focus:ring-v5-accent/10"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             {isAssign && (
