@@ -9,6 +9,42 @@
 
 ## A. CHUẨN BỊ TRƯỚC 15 PHÚT
 
+### A0. Tập dượt trên máy local
+
+```powershell
+# Tạo dữ liệu demo (xóa bản cũ rồi tạo lại)
+pnpm seed:demo
+
+# Kiểm tra nhanh
+pnpm seed:demo -- --check
+
+# Xóa toàn bộ dữ liệu demo
+pnpm seed:demo -- --reset
+```
+
+Tài khoản local:
+
+| Tài khoản | Mật khẩu | Vai |
+|---|---|---|
+| `demold01` | `demo123` | Lãnh đạo đơn vị |
+| `democb01` | `LocalTest@2026` | Cán bộ |
+| `democb02` | `LocalTest@2026` | Cán bộ |
+
+Dữ liệu seed tạo sẵn:
+
+- 1 kế hoạch tuần 45 (DRAFT) + 2 hạng mục.
+- 3 đầu việc: 2 đang thực hiện, 1 đã gửi kết quả (chờ xác nhận).
+- 4 nhiệm vụ:
+  - `DEMO-WF-001` chờ nghiệm thu (SL giao 12).
+  - `DEMO-WF-002` đang thực hiện (SL giao 8).
+  - `DEMO-WF-003` đã hoàn thành (10/10, có sản phẩm QĐ1277).
+  - `DEMO-WF-004` đã hoàn thành, có 1 người phối hợp đã ACCEPT.
+- KQ tháng 11 đã đồng bộ sẵn cho 2 cán bộ.
+
+> Script chỉ chạy trên local. Không chạy trên Production.
+
+### A1. Trên Production (nếu demo trực tiếp)
+
 - [ ] Đăng nhập sẵn tài khoản lãnh đạo ở tab 1.
 - [ ] Đăng nhập sẵn tài khoản cán bộ ở tab 2 (để demo nhận việc).
 - [ ] `Ctrl + F5` tất cả các trang sẽ demo để tránh cache.
