@@ -108,9 +108,12 @@ export async function GET(req: NextRequest) {
         configs,
         backupStatus: {
           isConfigured: false,
-          status: "NOT_CONFIGURED",
-          message: "Chưa cấu hình giám sát sao lưu tự động qua WebApp",
-          note: "Theo quy trình an ninh, chức năng sao lưu hiện được vận hành độc lập qua script bảo mật (scripts/backup-db.ps1) và chưa tích hợp giao diện Restore để bảo vệ tính toàn vẹn cơ sở dữ liệu.",
+          status: "MANUAL_ONLY",
+          message: "Sao lưu logical thủ công — PITR của Supabase chưa bật",
+          note:
+            "Kiểm tra 01/11/2026: WAL-G bật nhưng PITR tắt và chưa có physical backup. " +
+            "Chạy scripts/backup-production.ps1 hằng ngày (Task Scheduler 23:30) và lưu bản sao ngoài máy. " +
+            "Quy trình chi tiết: docs/BACKUP_PITR_RUNBOOK.md.",
         },
       },
     });

@@ -690,7 +690,8 @@ export default function SystemAdminPage() {
               <p className="font-bold">Nguyên tắc bảo vệ an ninh và toàn vẹn dữ liệu:</p>
               <ul className="list-disc list-inside space-y-0.5 text-[11px]">
                 <li>Hệ thống <strong>không hỗ trợ nạp đè dữ liệu trực tiếp trên giao diện WebApp</strong> nhằm ngăn chặn nguy cơ ghi đè dữ liệu nghiệp vụ và giả lập trạng thái backup.</li>
-                <li>Công tác sao lưu định kỳ được thực hiện trên hạ tầng thông qua kịch bản độc lập (<code>scripts/backup-db.ps1</code>).</li>
+                <li>Sao lưu logical chạy hằng ngày bằng <code>scripts/backup-production.ps1</code>; quy trình và lệnh phục hồi tại <code>docs/BACKUP_PITR_RUNBOOK.md</code>.</li>
+                <li>PITR là add-on của Supabase, phải bật trong dashboard bằng tài khoản quản trị tổ chức — không bật được từ WebApp.</li>
                 <li>Mọi phương án phục hồi sau sự cố phải tuân thủ quy trình phê duyệt an ninh thông tin riêng biệt.</li>
               </ul>
             </div>
