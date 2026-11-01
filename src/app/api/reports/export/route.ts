@@ -6,6 +6,7 @@ import { recordAuditEvent } from "@/server/audit";
 import {
   generateLegacyReportWorkbook,
   generateDetailedReportWorkbook,
+  appendScheduleSheet,
   LegacyReportGroupData,
   DetailedReportItem,
 } from "@/lib/excel";
@@ -417,6 +418,51 @@ export async function GET(req: NextRequest) {
       ? `${selectedPlan.period?.title || "Kế hoạch tuần"}${planRangeStr ? ` (${planRangeStr})` : ""} - ${selectedPlan.title}`
       : periodTitle;
 
+    // Lịch công tác trong kỳ: việc đến hạn + nghỉ phép đã duyệt (xuất kèm sheet riêng).
+    const scheduleRange = selectedPlan?.period
+      ? { start: new Date(selectedPlan.period.startAt), end: new Date(selectedPlan.period.endAt) }
+      : period
+        ? { start: new Date(period.startAt), end: new Date(period.endAt) }
+        : null;
+
+    const scheduleTasks = scheduleRange
+      ? await prisma.task.findMany({
+          where: {
+            status: { not: "CANCELED" },
+            currentDeadline: { gte: scheduleRange.start, lte: scheduleRange.end },
+            ...unitFilter,
+            ...(isPersonalScope && targetPersonId
+              ? {
+                  OR: [
+                    { ownerId: targetPersonId },
+                    { assignees: { some: { personId: targetPersonId } } },
+                  ],
+                }
+              : {}),
+          },
+          include: { owner: { select: { fullName: true } } },
+          orderBy: { currentDeadline: "asc" },
+          take: 200,
+        })
+      : [];
+
+    const scheduleLeaves = scheduleRange
+      ? await prisma.leaveRequest.findMany({
+          where: {
+            status: "APPROVED",
+            startDate: { lte: scheduleRange.end },
+            endDate: { gte: scheduleRange.start },
+            ...(isPersonalScope && targetPersonId ? { personId: targetPersonId } : {}),
+            ...(requestedUnitId
+              ? { person: { assignments: { some: { unitId: requestedUnitId } } } }
+              : {}),
+          },
+          include: { person: { select: { fullName: true } } },
+          orderBy: { startDate: "asc" },
+          take: 200,
+        })
+      : [];
+
     let workbook;
     let fileName = "";
 
@@ -688,6 +734,33 @@ export async function GET(req: NextRequest) {
 
       fileName = `BaoCao_KeHoachTuan_MauA_HQTL_${todayInVietnam()}.xlsx`;
     }
+
+    // Sheet "Lịch công tác" dùng chung cho cả Mẫu A và Mẫu B.
+    appendScheduleSheet(workbook, {
+      periodTitle: finalPeriodTitle,
+      unitName,
+      departmentName,
+      tasks: scheduleTasks.map((task: any) => ({
+        title: task.title,
+        ownerName: task.owner?.fullName || "",
+        deadline: task.currentDeadline,
+        status:
+          task.status === "COMPLETED" || task.status === "DONE"
+            ? "Hoàn thành"
+            : task.status === "WAITING_REVIEW"
+              ? "Chờ nghiệm thu"
+              : task.status === "IN_PROGRESS"
+                ? "Đang thực hiện"
+                : "Chưa bắt đầu",
+      })),
+      leaves: scheduleLeaves.map((leave) => ({
+        personName: leave.person.fullName,
+        type: leave.type,
+        startDate: leave.startDate,
+        endDate: leave.endDate,
+        reason: leave.reason,
+      })),
+    });
 
     // 6. Ghi Audit Log xuất file báo cáo
     await recordAuditEvent({
