@@ -5,6 +5,7 @@ import { getAuthorizedUnitIds, jsonError } from "@/server/guard";
 import { getAttendanceExcludedPersonIds } from "@/server/attendance-scope";
 import { createNotification } from "@/server/notifications";
 import { todayInVietnam } from "@/server/work-dates";
+import { getSystemConfigBoolean } from "@/server/system-config";
 
 const SYMBOLS = new Set(["X", "1/2", "P", "KP", "CT", "OFF"]);
 
@@ -18,6 +19,19 @@ function startOfMonth(year: number, month: number) {
 
 function endOfMonth(year: number, month: number) {
   return new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
+}
+
+/**
+ * Khóa kỳ chấm công (bật/tắt trong Cấu hình hệ thống):
+ * chỉ chặn các tháng TRƯỚC tháng hiện tại theo giờ Việt Nam.
+ */
+async function isAttendancePeriodLocked(year: number, month: number): Promise<boolean> {
+  const enabled = await getSystemConfigBoolean("attendance.lockPastMonths", false);
+  if (!enabled) return false;
+  const today = todayInVietnam();
+  const currentYear = Number(today.slice(0, 4));
+  const currentMonth = Number(today.slice(5, 7));
+  return year < currentYear || (year === currentYear && month < currentMonth);
 }
 
 async function resolveUnitId(user: any, requested?: string | null) {
@@ -218,12 +232,14 @@ export async function GET(req: NextRequest) {
       null;
 
     const isDuty = (await getDutyUnitId(user.personId)) === resolved.unitId;
+    const locked = await isAttendancePeriodLocked(year, month);
     return NextResponse.json({
       success: true,
       unit: unit || { id: resolved.unitId, name: "Đơn vị", code: "" },
       month,
       year,
       sheet,
+      locked,
       people: attendancePeople.map((p) => ({
         id: p.id,
         code: p.code,
@@ -238,8 +254,8 @@ export async function GET(req: NextRequest) {
         startDate: isoDate(leave.startDate),
         endDate: isoDate(leave.endDate),
       })),
-      canEdit: user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER" || isDuty,
-      canHandover: true,
+      canEdit: !locked && (user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER" || isDuty),
+      canHandover: !locked,
       isDuty,
     });
   } catch (error: any) {
@@ -259,6 +275,12 @@ export async function POST(req: NextRequest) {
     const year = Number(body.year);
     if (month < 1 || month > 12 || year < 2000 || year > 2100) {
       return jsonError("Tháng/năm không hợp lệ", 400);
+    }
+    if (await isAttendancePeriodLocked(year, month)) {
+      return jsonError(
+        `Kỳ chấm công tháng ${month}/${year} đã khóa. Quản trị viên có thể mở lại trong Cấu hình hệ thống.`,
+        423
+      );
     }
 
     const resolved = await resolveUnitId(user, body.unitId);

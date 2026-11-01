@@ -10,6 +10,7 @@ import {
   Handshake,
   Info,
   Loader2,
+  Lock,
   Save,
 } from "lucide-react";
 import { toast } from "@/components/ui/Toast";
@@ -64,6 +65,7 @@ interface AttendanceData {
   leaves?: AttendanceLeave[];
   canEdit: boolean;
   canHandover?: boolean;
+  locked?: boolean;
 }
 
 const SYMBOLS = ["X", "1/2", "P", "KP", "CT", "OFF"] as const;
@@ -124,6 +126,7 @@ export default function AttendancePage() {
 
   const canEdit = !!data?.canEdit;
   const canHandover = data?.canHandover ?? true;
+  const locked = !!data?.locked;
 
   const load = useCallback(async (showLoading = true) => {
     if (!user) return;
@@ -584,6 +587,22 @@ export default function AttendancePage() {
           </div>
         )}
       </div>
+
+      {locked && (
+        <div className="flex items-start gap-2 rounded-xl border border-v5-warning/30 bg-v5-warning-soft p-3 text-[12px] text-v5-ink">
+          <Lock className="mt-0.5 h-4 w-4 shrink-0 text-v5-warning" />
+          <div>
+            <div className="font-semibold">Kỳ chấm công tháng {month}/{year} đã khóa</div>
+            <div className="mt-0.5 text-v5-muted">
+              Chỉ xem và xuất Excel. Quản trị viên có thể tắt khóa trong{" "}
+              <a href="/admin/system" className="font-semibold text-v5-accent underline">
+                Cấu hình hệ thống
+              </a>
+              .
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="rounded-xl border border-v5-line bg-v5-surface">
         <div className="flex flex-wrap items-center gap-2 border-b border-v5-line px-3 py-2">

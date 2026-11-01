@@ -69,6 +69,13 @@ export const DEFAULT_CONFIGS: Array<{
     description: "Cấu hình Builder mẫu báo cáo XLSX (gom nhóm, nhãn không phát sinh, ngắt dòng)",
   },
   {
+    key: "attendance.lockPastMonths",
+    value: "false",
+    dataType: "BOOLEAN",
+    category: "SECURITY",
+    description: "Khóa sửa chấm công các tháng trước tháng hiện tại",
+  },
+  {
     key: "metric.comparison.visibleCodes",
     value: '["THU_NSNN"]',
     dataType: "JSON",
