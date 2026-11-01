@@ -8,6 +8,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import { toast } from "@/components/ui/Toast";
 import WorkSourcePicker, { type PickedCatalogEntry, type PickedProduct } from "@/components/work/WorkSourcePicker";
+import { WorkflowGuide } from "@/components/work/WorkflowGuide";
 import { getDaysOfWeekFromStart, formatPeriodRangeFromDates, getCurrentPeriodLabels } from "@/lib/period-helper";
 
 interface ActivityGroup {
@@ -1507,6 +1508,7 @@ export default function PlansPage() {
           DESKTOP VIEW (Pixel-accurate Google Stitch ID d8279bd2bf0c4198b665f567223d0bf4)
           ========================================================================= */}
       <div className="hidden w-full flex-col gap-3 p-4 lg:flex">
+        <WorkflowGuide current="/plans" />
         {/* Top Command Panel & Period Navigator */}
         <div className="rounded-xl border border-v5-line bg-v5-surface p-4 shadow-sm">
           <div className="flex flex-col gap-space-md">
@@ -2435,6 +2437,9 @@ export default function PlansPage() {
           MOBILE VIEW (Pixel-accurate Google Stitch ID 6835e08c233044cebdd3c966fef7fb1e)
           ========================================================================= */}
       <div className="lg:hidden flex flex-col w-full pb-16">
+        <div className="px-3 pt-3">
+          <WorkflowGuide current="/plans" />
+        </div>
 
 
         {/* Operational Filter Section */}

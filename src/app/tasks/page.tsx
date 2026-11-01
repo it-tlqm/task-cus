@@ -28,6 +28,7 @@ import { CollaboratorPicker } from "@/components/tasks/CollaboratorPicker";
 import { TaskFormModal } from "@/components/tasks/TaskFormModal";
 import WorkSourcePicker from "@/components/work/WorkSourcePicker";
 import TxSourceBadge from "@/components/work/TxSourceBadge";
+import { WorkflowGuide } from "@/components/work/WorkflowGuide";
 import { usePermissions } from "@/hooks/usePermissions";
 import { getRoleDisplayName } from "@/lib/unit-info";
 import { formatVnDateTime, vnLocalToUtcIso } from "@/lib/datetime";
@@ -526,6 +527,8 @@ export default function TasksPage() {
             </>
           }
         />
+
+        <WorkflowGuide current="/tasks" />
 
         {!permissionsLoading && canAssign && !permUser?.unitId && (
           <div className="rounded-lg border border-v5-danger/30 bg-v5-danger-soft px-3 py-2 text-[11px] text-v5-danger">

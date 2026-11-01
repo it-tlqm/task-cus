@@ -41,6 +41,7 @@ import { CollaboratorPicker } from "@/components/tasks/CollaboratorPicker";
 import { TaskFormModal } from "@/components/tasks/TaskFormModal";
 import { TaskCompletionModal } from "@/components/tasks/TaskCompletionModal";
 import TxSourceBadge from "@/components/work/TxSourceBadge";
+import { WorkflowGuide } from "@/components/work/WorkflowGuide";
 import MyWorkItemsSection from "./MyWorkItemsSection";
 import {
   ALL_TIME_JOURNAL_FILTER,
@@ -964,6 +965,7 @@ function MyWorkPageContent() {
           DESKTOP VIEW (Pixel-accurate Google Stitch ID a1afd1c794c6454a8e161b43f25f4024)
           ========================================================================= */}
       <div className="hidden lg:flex flex-col gap-space-lg p-space-lg">
+        <WorkflowGuide current="/my-work" />
         {/* BANNER CẢNH BÁO VIỆC QUÁ HẠN & GIẢI TRÌNH */}
         {overdueTask && (
           <section className="bg-v5-danger-soft rounded-xl p-space-md shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-space-md border border-v5-danger/20 transition-panel">
@@ -1018,7 +1020,7 @@ function MyWorkPageContent() {
             actions={
               <>
                 <Button size="sm" onClick={openNewTaskModal}>
-                  <Plus className="h-3.5 w-3.5" /> Thêm việc
+                  <Plus className="h-3.5 w-3.5" /> Tạo việc phát sinh
                 </Button>
                 <Button variant="outline" size="sm" asChild>
                   <Link href="/routine">
@@ -1601,6 +1603,7 @@ function MyWorkPageContent() {
           MOBILE VIEW (Pixel-accurate Google Stitch ID 2443cdf63e214979b5a74c40779511ba)
           ========================================================================= */}
       <div className="lg:hidden flex flex-col gap-3 pb-16">
+        <WorkflowGuide current="/my-work" />
         <PageHeader
           title="Việc của tôi"
           description={
@@ -2067,7 +2070,7 @@ function MyWorkPageContent() {
             type="button"
           >
             <V5Icon name="add_task" className="text-[24px]" />
-            <span>+ Thêm việc</span>
+            <span>+ Tạo việc phát sinh</span>
           </button>
         </div>
       </div>

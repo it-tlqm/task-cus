@@ -9,6 +9,7 @@ import { calendarDateToIso, toCalendarDate } from "@/lib/datetime";
 import { usePermissions } from "@/hooks/usePermissions";
 import SelfAssessmentPanel from "@/components/evaluation/SelfAssessmentPanel";
 import EvaluationExportPanel from "@/components/evaluation/EvaluationExportPanel";
+import { WorkflowGuide } from "@/components/work/WorkflowGuide";
 import { Badge } from "@/components/v5/ui/badge";
 import { Button } from "@/components/v5/ui/button";
 import { Card } from "@/components/v5/ui/card";
@@ -476,7 +477,7 @@ export default function MonthlyResultsPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={openAdd}>
-            <Plus className="h-3.5 w-3.5" /> Bổ sung việc ngoài hệ thống
+            <Plus className="h-3.5 w-3.5" /> Bổ sung KQ ngoài hệ thống
           </Button>
           <Button data-tour="export-btns" variant="outline" size="sm" onClick={handleExport} disabled={exporting}>
             <FileDown className="h-3.5 w-3.5" />
@@ -488,6 +489,8 @@ export default function MonthlyResultsPage() {
           </Button>
         </div>
       </div>
+
+      <WorkflowGuide current="/monthly-results" />
 
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-v5-line bg-v5-surface p-3 shadow-sm">
         <label className="text-[12px] font-semibold text-v5-muted">Tháng</label>
