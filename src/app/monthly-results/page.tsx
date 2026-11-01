@@ -859,6 +859,13 @@ export default function MonthlyResultsPage() {
         </div>
       )}
 
+      {isAllPersons && !loading && items.length === 0 && (
+        <div className="rounded-xl border border-v5-gold/50 bg-v5-gold-soft p-3 text-[12px] text-v5-gold-ink">
+          Chưa có KQ tháng cho kỳ này. Bấm <strong>Đồng bộ KQ tháng</strong> để tổng hợp nhiệm vụ,
+          đầu việc kế hoạch và phần việc phối hợp của toàn đơn vị.
+        </div>
+      )}
+
       <div className="bg-v5-surface rounded-xl border border-v5-line shadow-sm overflow-x-auto">
         <table className="w-full text-[12px] min-w-[1000px]">
           <thead>
