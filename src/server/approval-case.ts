@@ -971,6 +971,13 @@ export async function decideApproval(params: DecideParams): Promise<DecideResult
         task: any | null;
         workflowMessage: string;
         progressPercent: number | null;
+        autoConfirmedWorkItem: { id: string; title: string; personId: string } | null;
+        workItemReminder: {
+          id: string;
+          title: string;
+          personId: string;
+          reviewState: string;
+        } | null;
       }
     | { ok: false; status: number; error: string; data?: DecideResult["data"] };
   try {
@@ -1040,6 +1047,13 @@ export async function decideApproval(params: DecideParams): Promise<DecideResult
       let workflowMessage = "";
       let updatedTask: any | null = null;
       let preservedProgress: number | null = null;
+      let autoConfirmedWorkItem: { id: string; title: string; personId: string } | null = null;
+      let workItemReminder: {
+        id: string;
+        title: string;
+        personId: string;
+        reviewState: string;
+      } | null = null;
 
       if (caseType === "TASK_RESULT" && taskId) {
         // E8-A: trả lại GIỮ NGUYÊN tiến độ hiện tại (kể cả 100%), không tự reset.
@@ -1056,7 +1070,18 @@ export async function decideApproval(params: DecideParams): Promise<DecideResult
               assignedQty: true,
               completedQty: true,
               completedDate: true,
-              workItem: { select: { assignedQty: true } },
+              workItemId: true,
+              workItem: {
+                select: {
+                  id: true,
+                  title: true,
+                  personId: true,
+                  reviewState: true,
+                  assignedQty: true,
+                  completedQty: true,
+                  completedDate: true,
+                },
+              },
             },
           });
           const completedQty =
@@ -1088,6 +1113,48 @@ export async function decideApproval(params: DecideParams): Promise<DecideResult
             },
           });
           workflowMessage = "Nhiệm vụ đã được nghiệm thu hoàn thành.";
+
+          // Đầu việc kế hoạch liên kết: nếu cán bộ đã gửi kết quả (SUBMITTED) thì
+          // xác nhận luôn để KQ tháng không còn ở dạng Dự thảo. Nếu chưa gửi thì
+          // nhắc người chủ trì gửi kết quả đầu việc.
+          const wi = taskRow?.workItem;
+          if (wi) {
+            if (wi.reviewState === "SUBMITTED") {
+              await tx.personalWorkItem.update({
+                where: { id: wi.id },
+                data: {
+                  reviewState: "CONFIRMED",
+                  status: "COMPLETED",
+                  reviewedAt: new Date(),
+                  reviewedById: user.personId,
+                  reviewNote: "Tự xác nhận khi nghiệm thu nhiệm vụ",
+                  completedQty: wi.completedQty ?? completedQty,
+                  completedDate: wi.completedDate ?? completedDate,
+                },
+              });
+              await tx.workItemReview.create({
+                data: {
+                  workItemId: wi.id,
+                  action: "CONFIRMED",
+                  note: "Tự xác nhận khi nghiệm thu nhiệm vụ",
+                  completedOn: wi.completedDate ?? completedDate,
+                  actorId: user.personId,
+                },
+              });
+              autoConfirmedWorkItem = {
+                id: wi.id,
+                title: wi.title,
+                personId: wi.personId,
+              };
+            } else if (wi.reviewState !== "CONFIRMED") {
+              workItemReminder = {
+                id: wi.id,
+                title: wi.title,
+                personId: wi.personId,
+                reviewState: wi.reviewState,
+              };
+            }
+          }
         } else {
           // REJECT / CLARIFY → trả nhiệm vụ về đang thực hiện, GIỮ NGUYÊN kết quả đã ghi.
           const r = await tx.task.updateMany({
@@ -1214,6 +1281,8 @@ export async function decideApproval(params: DecideParams): Promise<DecideResult
         task: updatedTask,
         workflowMessage,
         progressPercent: preservedProgress,
+        autoConfirmedWorkItem,
+        workItemReminder,
       };
     });
   } catch (err: any) {
@@ -1225,6 +1294,54 @@ export async function decideApproval(params: DecideParams): Promise<DecideResult
 
   if (!txResult.ok) {
     return { success: false, status: txResult.status, error: txResult.error, data: txResult.data };
+  }
+
+  // Đầu việc kế hoạch liên kết: xác nhận tự động hoặc nhắc gửi kết quả.
+  if (txResult.autoConfirmedWorkItem) {
+    const wi = txResult.autoConfirmedWorkItem;
+    await recordAuditEvent({
+      actorId: user.id,
+      action: "WORK_ITEM_AUTO_CONFIRM",
+      resourceType: "PersonalWorkItem",
+      resourceId: wi.id,
+      newData: {
+        title: wi.title,
+        taskId,
+        reason: "Tự xác nhận khi nghiệm thu nhiệm vụ",
+      },
+    });
+    await createNotification({
+      recipientId: wi.personId,
+      category: "approval",
+      type: "WORK_ITEM_CONFIRMED",
+      title: "Đầu việc đã được xác nhận",
+      content: `Đầu việc "${wi.title}" đã được xác nhận tự động sau khi nhiệm vụ được nghiệm thu.`,
+      tag: "ĐÃ XÁC NHẬN",
+      tagType: "success",
+      entityType: "TASK",
+      entityId: taskId || undefined,
+      actionUrl: "/my-work",
+      actionLabel: "Xem đầu việc",
+      idempotencyKey: `WORK_ITEM_AUTO_CONFIRM_${wi.id}_${taskId || ""}`,
+    });
+  }
+
+  if (txResult.workItemReminder) {
+    const wi = txResult.workItemReminder;
+    await createNotification({
+      recipientId: wi.personId,
+      category: "approval",
+      type: "WORK_ITEM_SUBMIT_REMINDER",
+      title: "Nhắc gửi kết quả đầu việc",
+      content: `Nhiệm vụ đã được nghiệm thu. Đầu việc "${wi.title}" đang ở trạng thái ${wi.reviewState} — gửi kết quả để được xác nhận và vào KQ tháng chính thức.`,
+      tag: "CẦN GỬI KẾT QUẢ",
+      tagType: "warning",
+      entityType: "TASK",
+      entityId: taskId || undefined,
+      actionUrl: "/my-work",
+      actionLabel: "Gửi kết quả đầu việc",
+      idempotencyKey: `WORK_ITEM_SUBMIT_REMINDER_${wi.id}_${taskId || ""}`,
+    });
   }
 
   // 7) Audit + thông báo

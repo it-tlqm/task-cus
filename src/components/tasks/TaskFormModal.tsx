@@ -19,6 +19,7 @@ export interface TaskPersonOption {
   fullName: string;
   code?: string | null;
   position?: string | null;
+  unitId?: string | null;
 }
 
 export interface TaskUnitOption {
@@ -128,7 +129,11 @@ export function TaskFormModal({
     setProductQty(prefill?.product?.quantity != null ? String(prefill.product.quantity) : "");
     setProductUnit(prefill?.product?.quantityUnit || "");
     setOwnerId(prefill?.ownerId || (isAssign ? "" : currentPersonId || ""));
-    setUnitId(prefill?.unitId || currentUnitId || "");
+    const prefillOwner =
+      isAssign && prefill?.ownerId
+        ? people.find((p) => p.id === prefill.ownerId)
+        : null;
+    setUnitId(prefill?.unitId || prefillOwner?.unitId || currentUnitId || "");
     setCollabIds([]);
     setAttachFiles([]);
     setAiIdea("");
@@ -420,7 +425,15 @@ export function TaskFormModal({
                   <label className="text-[11px] font-semibold text-v5-ink">Cán bộ chủ trì *</label>
                   <select
                     value={ownerId}
-                    onChange={(e) => setOwnerId(e.target.value)}
+                    onChange={(e) => {
+                      const nextOwnerId = e.target.value;
+                      setOwnerId(nextOwnerId);
+                      // Giao việc: đơn vị chủ trì đi theo đơn vị hiện tại của người chủ trì.
+                      if (isAssign) {
+                        const nextOwner = people.find((p) => p.id === nextOwnerId);
+                        if (nextOwner?.unitId) setUnitId(nextOwner.unitId);
+                      }
+                    }}
                     className="h-9 rounded-lg border border-v5-line bg-v5-surface px-2 text-[12px] text-v5-ink focus:outline-none focus:ring-2 focus:ring-v5-accent/10"
                   >
                     <option value="">-- Chọn cán bộ --</option>
