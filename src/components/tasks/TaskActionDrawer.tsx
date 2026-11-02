@@ -28,6 +28,7 @@ interface DrawerTask {
   completedQty?: number | null;
   quantityUnit?: string | null;
   factorSnapshot?: number | null;
+  sourceKind?: string | null;
   txSource?: { code: string; title?: string | null } | null;
   owner?: { id: string; fullName?: string };
   assignees?: Array<{ person?: { id: string; fullName?: string } }>;
@@ -63,6 +64,11 @@ export function TaskActionDrawer({ task, personId, canApprove, onClose, onSaved 
   const [completedQty, setCompletedQty] = useState(task.completedQty?.toString() ?? "");
   const [quantityUnit, setQuantityUnit] = useState(task.quantityUnit ?? "");
   const [factor, setFactor] = useState<number | null>(task.factorSnapshot ?? null);
+  const hasQtySource =
+    task.sourceKind === "TX_CATALOG" ||
+    task.sourceKind === "QD1277_PRODUCT" ||
+    !!task.txSource ||
+    task.factorSnapshot != null;
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [attachmentsLoading, setAttachmentsLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -337,6 +343,7 @@ export function TaskActionDrawer({ task, personId, canApprove, onClose, onSaved 
               </div>
             </section>
 
+            {hasQtySource && (
             <section className="grid grid-cols-2 gap-2">
               <label className="flex flex-col gap-1 text-[11px] font-semibold text-v5-muted">
                 Số lượng giao
@@ -382,6 +389,13 @@ export function TaskActionDrawer({ task, personId, canApprove, onClose, onSaved 
                 />
               </label>
             </section>
+            )}
+
+            {!hasQtySource && (
+              <p className="rounded-lg border border-v5-line bg-v5-bg p-2.5 text-[11px] text-v5-muted">
+                Việc này không gắn danh mục TX hoặc sản phẩm QĐ1277 — không nhập số lượng.
+              </p>
+            )}
 
             <section className="flex flex-col gap-1.5">
               <p className="text-[12px] font-semibold text-v5-ink">3. Kết quả nghiệp vụ chi tiết</p>

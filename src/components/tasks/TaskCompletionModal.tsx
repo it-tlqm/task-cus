@@ -172,21 +172,23 @@ export function TaskCompletionModal({
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1">
-                <label className="text-[11px] font-semibold text-v5-ink">
-                  Số lượng hoàn thành {hasSource ? "*" : ""}
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={completedQty}
-                  onChange={(e) => setCompletedQty(e.target.value)}
-                  placeholder={hasSource ? "Nhập số thực tế..." : "Mặc định 1 việc"}
-                  className="h-9 rounded-lg border border-v5-line bg-v5-surface px-3 text-right text-[12px] tabular-nums text-v5-ink focus:outline-none focus:ring-2 focus:ring-v5-accent/10"
-                />
-              </div>
+            <div className={hasSource ? "grid grid-cols-2 gap-3" : "grid grid-cols-1 gap-3"}>
+              {hasSource && (
+                <div className="flex flex-col gap-1">
+                  <label className="text-[11px] font-semibold text-v5-ink">
+                    Số lượng hoàn thành <span className="text-v5-danger">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={completedQty}
+                    onChange={(e) => setCompletedQty(e.target.value)}
+                    placeholder="Nhập số thực tế..."
+                    className="h-9 rounded-lg border border-v5-line bg-v5-surface px-3 text-right text-[12px] tabular-nums text-v5-ink focus:outline-none focus:ring-2 focus:ring-v5-accent/10"
+                  />
+                </div>
+              )}
               <div className="flex flex-col gap-1">
                 <label className="text-[11px] font-semibold text-v5-ink">Ngày hoàn thành *</label>
                 <input
