@@ -447,7 +447,17 @@ export async function POST(req: NextRequest) {
       return jsonError("Tiêu đề, Người chủ trì và Hạn hoàn thành là bắt buộc", 400);
     }
 
-    let targetUnitId = unitId || user.unitId;
+    // Đơn vị thực hiện: ưu tiên đơn vị chính hiện tại của người chủ trì.
+    // Việc tự tạo luôn lấy đơn vị của chính người tạo (tránh giữ đơn vị cũ trên session).
+    const ownerAssignment = await prisma.personAssignment.findFirst({
+      where: { personId: effectiveOwnerId, isPrimary: true },
+      select: { unitId: true },
+    });
+    const isSelfCreated = effectiveOwnerId === user.personId;
+    const staffUnitId = isSelfCreated ? ownerAssignment?.unitId || user.unitId : user.unitId;
+    let targetUnitId = isSelfCreated
+      ? ownerAssignment?.unitId || user.unitId
+      : unitId || ownerAssignment?.unitId || user.unitId;
     if (!targetUnitId) {
       const defaultUnit = await prisma.orgUnit.findFirst({
         where: { level: 2 },
@@ -459,7 +469,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Cán bộ công chức thường chỉ được tạo nhiệm vụ trong bộ phận của mình
-    if (user.role === "STAFF" && user.unitId && targetUnitId !== user.unitId) {
+    if (user.role === "STAFF" && staffUnitId && targetUnitId !== staffUnitId) {
       return jsonError("Bạn chỉ được tạo nhiệm vụ trong bộ phận của mình", 403);
     }
 
