@@ -372,6 +372,8 @@ export async function PATCH(
       completedQty,
       quantityUnit,
       factorSnapshot,
+      sourceKind,
+      sourceRefId,
       completedDate,
       progressPercent,
       ownerId,
@@ -615,6 +617,61 @@ export async function PATCH(
 
     const updateData: any = {};
     const changedFields: string[] = [];
+
+    // Đổi nguồn công việc (TX/QĐ1277) — chỉ chủ trì hoặc lãnh đạo.
+    // Cho phép bỏ nguồn nếu tạo nhầm; hệ số lấy theo nguồn mới.
+    if (sourceKind !== undefined) {
+      if (!isOwner && !isLeader) {
+        return jsonError("Chỉ người chủ trì hoặc lãnh đạo mới được đổi nguồn công việc.", 403);
+      }
+      const kind = sourceKind ? String(sourceKind) : null;
+      if (!kind) {
+        updateData.sourceKind = null;
+        updateData.sourceRefId = null;
+        updateData.sourceCodeSnapshot = null;
+        updateData.factorSnapshot = null;
+        changedFields.push("sourceKind");
+      } else if (kind === "TX_CATALOG") {
+        const entry = await prisma.workCatalogEntry.findUnique({
+          where: { id: String(sourceRefId || "") },
+          select: { id: true, code: true, status: true, convertFactor: true },
+        });
+        if (!entry || entry.status !== "ACTIVE") {
+          return jsonError("Danh mục TX không tồn tại hoặc đã ngừng sử dụng.", 400);
+        }
+        updateData.sourceKind = "TX_CATALOG";
+        updateData.sourceRefId = entry.id;
+        updateData.sourceCodeSnapshot = entry.code;
+        updateData.factorSnapshot =
+          entry.convertFactor === null || entry.convertFactor === undefined
+            ? null
+            : Number(entry.convertFactor);
+        changedFields.push("sourceKind");
+      } else if (kind === "QD1277_PRODUCT") {
+        const product = await prisma.productItem.findUnique({
+          where: { id: String(sourceRefId || "") },
+          select: {
+            id: true,
+            code: true,
+            convertFactor: true,
+            version: { select: { status: true } },
+          },
+        });
+        if (!product || product.version?.status !== "ACTIVE") {
+          return jsonError("Sản phẩm QĐ1277 không tồn tại hoặc không còn hiệu lực.", 400);
+        }
+        updateData.sourceKind = "QD1277_PRODUCT";
+        updateData.sourceRefId = product.id;
+        updateData.sourceCodeSnapshot = product.code;
+        updateData.factorSnapshot =
+          product.convertFactor === null || product.convertFactor === undefined
+            ? null
+            : Number(product.convertFactor);
+        changedFields.push("sourceKind");
+      } else {
+        return jsonError("Nguồn công việc không hợp lệ.", 400);
+      }
+    }
 
     if (status !== undefined) updateData.status = status;
     // YC-03: chỉnh sửa nội dung chỉ đạo trên đúng bản ghi (không tạo Task mới)

@@ -127,6 +127,9 @@ interface TaskItem {
   updates?: TaskUpdateItem[];
   deadlineRequests?: DeadlineRequestItem[];
   // YC-38: nguon danh muc TX + nguon phat sinh (null = du lieu lich su chua xac dinh)
+  sourceKind?: string | null;
+  sourceRefId?: string | null;
+  sourceCodeSnapshot?: string | null;
   txSource?: {
     code: string;
     title?: string | null;
@@ -345,6 +348,12 @@ function MyWorkPageContent() {
   const [drawerCompletedQty, setDrawerCompletedQty] = useState("");
   const [drawerQuantityUnit, setDrawerQuantityUnit] = useState("");
   const [drawerFactor, setDrawerFactor] = useState<number | null>(null);
+  const hasQtySource =
+    !!selectedTask &&
+    (selectedTask.sourceKind === "TX_CATALOG" ||
+      selectedTask.sourceKind === "QD1277_PRODUCT" ||
+      !!selectedTask.txSource ||
+      selectedTask.factorSnapshot != null);
 
   // Attachments & Review Reminder States
   const [attachments, setAttachments] = useState<TaskAttachmentItem[]>([]);
@@ -2243,7 +2252,8 @@ function MyWorkPageContent() {
                 </div>
               </div>
 
-              {/* Số lượng giao / hoàn thành */}
+              {/* Số lượng giao / hoàn thành — chỉ hiện khi có nguồn TX/QĐ1277 */}
+              {hasQtySource && (
               <div className="flex flex-col gap-1.5">
                 <label className="text-[13px] font-semibold text-v5-ink">
                   3. Số lượng giao / hoàn thành
@@ -2293,11 +2303,19 @@ function MyWorkPageContent() {
                   Số lượng hoàn thành để trống sẽ mặc định bằng số giao khi báo hoàn thành.
                 </span>
               </div>
+              )}
+
+              {!hasQtySource && (
+                <div className="rounded-lg border border-v5-line bg-v5-bg p-2.5 text-[11px] text-v5-muted">
+                  Việc này không gắn danh mục TX hoặc sản phẩm QĐ1277 — không nhập số lượng.
+                  Nếu cần tính điểm, lãnh đạo sửa lại nguồn công việc.
+                </div>
+              )}
 
               {/* Nội dung kết quả thực tế */}
               <div className="flex flex-col gap-1.5">
                 <label className="text-[13px] font-semibold text-v5-ink">
-                  4. Kết quả nghiệp vụ chi tiết
+                  {hasQtySource ? "4." : "3."} Kết quả nghiệp vụ chi tiết
                 </label>
                 <textarea
                   rows={3}
@@ -2315,7 +2333,7 @@ function MyWorkPageContent() {
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between">
                   <label className="text-[13px] font-semibold text-v5-ink">
-                    5. Đính kèm biên bản / tài liệu ({attachments.length})
+                    {hasQtySource ? "5." : "4."} Đính kèm biên bản / tài liệu ({attachments.length})
                   </label>
                   {uploadingFile && (
                     <span className="text-v5-accent text-[11px] text-xs flex items-center gap-1">

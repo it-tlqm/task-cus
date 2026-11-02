@@ -10,6 +10,10 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { CollaboratorPicker } from "@/components/tasks/CollaboratorPicker";
 import { TaskActionDrawer } from "@/components/tasks/TaskActionDrawer";
 import TxSourceBadge from "@/components/work/TxSourceBadge";
+import WorkSourcePicker, {
+  type PickedCatalogEntry,
+  type PickedProduct,
+} from "@/components/work/WorkSourcePicker";
 import {
   AlertTriangle,
   BadgeCheck,
@@ -150,6 +154,9 @@ interface TaskDetail {
     createdAt: string;
   }>;
   // YC-38: nguon danh muc TX + nguon phat sinh
+  sourceKind?: string | null;
+  sourceRefId?: string | null;
+  sourceCodeSnapshot?: string | null;
   txSource?: {
     code: string;
     title?: string | null;
@@ -353,6 +360,8 @@ export default function TaskDetailPage() {
   const [editExpectedResult, setEditExpectedResult] = useState("");
   const [editOwnerId, setEditOwnerId] = useState("");
   const [editCollabs, setEditCollabs] = useState<string[]>([]);
+  const [editCatalogEntry, setEditCatalogEntry] = useState<PickedCatalogEntry | null>(null);
+  const [editProduct, setEditProduct] = useState<PickedProduct | null>(null);
   const [editSaving, setEditSaving] = useState(false);
   const [people, setPeople] = useState<Array<{ id: string; fullName: string }>>([]);
 
@@ -734,6 +743,26 @@ export default function TaskDetailPage() {
     setEditExpectedResult(task.expectedResultText || "");
     setEditOwnerId(task.owner?.id || "");
     setEditCollabs((task.assignees || []).map((a) => a.person.id));
+    setEditCatalogEntry(
+      task.sourceKind === "TX_CATALOG" && task.sourceRefId
+        ? {
+            id: task.sourceRefId,
+            code: task.txSource?.code || task.sourceCodeSnapshot || "",
+            title: task.txSource?.title || "",
+            convertFactor: task.factorSnapshot ?? task.txSource?.convertFactor ?? null,
+          }
+        : null
+    );
+    setEditProduct(
+      task.sourceKind === "QD1277_PRODUCT" && task.sourceRefId
+        ? {
+            id: task.sourceRefId,
+            code: task.sourceCodeSnapshot || "",
+            taskName: task.sourceCodeSnapshot || "Sản phẩm QĐ1277",
+            convertFactor: task.factorSnapshot ?? null,
+          }
+        : null
+    );
     setShowEditModal(true);
   };
 
@@ -754,6 +783,10 @@ export default function TaskDetailPage() {
           expectedResultText: editExpectedResult,
           ownerId: editOwnerId || undefined,
           assigneeIds: editCollabs,
+          sourceKind: editCatalogEntry ? "TX_CATALOG" : editProduct ? "QD1277_PRODUCT" : null,
+          sourceRefId: editCatalogEntry?.id || editProduct?.id || null,
+          factorSnapshot:
+            editCatalogEntry?.convertFactor ?? editProduct?.convertFactor ?? undefined,
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -2964,6 +2997,29 @@ export default function TaskDetailPage() {
                     onChange={(e) => setEditDeadline(e.target.value)}
                     className="h-10 px-3 rounded bg-v5-bg text-sm border border-v5-line focus:outline-none focus:ring-1 focus:ring-v5-accent"
                   />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-semibold text-v5-ink">
+                    Nguồn công việc (danh mục TX / sản phẩm QĐ1277)
+                  </label>
+                  <WorkSourcePicker
+                    title={editTitle}
+                    catalogEntry={editCatalogEntry}
+                    product={editProduct}
+                    onCatalogChange={(entry) => {
+                      setEditCatalogEntry(entry);
+                      if (entry) setEditProduct(null);
+                    }}
+                    onProductChange={(product) => {
+                      setEditProduct(product);
+                      if (product) setEditCatalogEntry(null);
+                    }}
+                    hideSelected
+                    storageKey="task-edit-source"
+                  />
+                  <p className="text-[11px] text-v5-muted">
+                    Chọn nguồn để tính điểm QĐ1277; bỏ trống nếu công việc không có nguồn.
+                  </p>
                 </div>
                 <div className="flex flex-col gap-1">
                   <label className="text-xs font-semibold text-v5-ink">Nguồn gốc / Chỉ đạo từ đâu</label>
