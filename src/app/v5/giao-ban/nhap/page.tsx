@@ -146,6 +146,17 @@ export default function V5EntryPage() {
   const [modes, setModes] = useState<Record<string, "INCREMENTAL" | "CUMULATIVE">>({});
   const [initialModes, setInitialModes] = useState<Record<string, "INCREMENTAL" | "CUMULATIVE">>({});
   const [globalMode, setGlobalMode] = useState<"INCREMENTAL" | "CUMULATIVE">("INCREMENTAL");
+  const [cumulativePrompt, setCumulativePrompt] = useState<{
+    period: EntryPeriod;
+    entries: Array<{
+      metricId: string;
+      classificationId: string;
+      value: string;
+      inputMode: "INCREMENTAL" | "CUMULATIVE";
+    }>;
+    message: string;
+  } | null>(null);
+  const [promptSaving, setPromptSaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [copying, setCopying] = useState(false);
@@ -383,6 +394,21 @@ export default function V5EntryPage() {
         });
         const json = await res.json().catch(() => ({}));
         if (!res.ok || !json.success) {
+          // Nhập lũy kế nhỏ hơn mốc đầu kỳ: rất có thể người dùng đang nhập số phát sinh.
+          // Không lưu, hỏi chuyển sang "Phát sinh" rồi lưu lại.
+          const smallerThanOpening =
+            Array.isArray(json?.errors) &&
+            json.errors.some((e: any) =>
+              String(e?.message || "").includes("nhỏ hơn lũy kế đầu kỳ")
+            );
+          if (smallerThanOpening) {
+            setCumulativePrompt({
+              period,
+              entries,
+              message: String(json.errors[0]?.message || ""),
+            });
+            return;
+          }
           throw new Error(json?.errors?.[0]?.message || json.error || "Không lưu được số liệu");
         }
         saved += Number(json.saved || 0);
@@ -397,6 +423,48 @@ export default function V5EntryPage() {
       toast.error(error instanceof Error ? error.message : "Không lưu được số liệu");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const retryAsIncremental = async () => {
+    if (!cumulativePrompt || promptSaving) return;
+    setPromptSaving(true);
+    try {
+      const entries = cumulativePrompt.entries.map((entry) => ({
+        ...entry,
+        inputMode: "INCREMENTAL" as const,
+      }));
+      const res = await fetch("/api/metrics/entries", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          entries,
+          entryPeriod: cumulativePrompt.period,
+          periodDate: date,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        throw new Error(
+          json?.errors?.[0]?.message || json.error || "Không lưu được số liệu"
+        );
+      }
+      setModes((prev) => {
+        const next = { ...prev };
+        for (const entry of entries) {
+          next[`${entry.metricId}|${entry.classificationId}`] = "INCREMENTAL";
+        }
+        return next;
+      });
+      setCumulativePrompt(null);
+      toast.success(
+        `Đã lưu ${json.saved || entries.length} ô theo kiểu Phát sinh · ${fmtDate(date)}`,
+      );
+      await load(date);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Không lưu được số liệu");
+    } finally {
+      setPromptSaving(false);
     }
   };
 
@@ -1139,6 +1207,42 @@ export default function V5EntryPage() {
             <div className="flex justify-end gap-2 p-4 pt-3">
               <Button variant="outline" onClick={() => setHelper(null)}>Hủy</Button>
               <Button onClick={applyHelper} disabled={helperDelta === null}>Điền số phát sinh</Button>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {cumulativePrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <Card className="w-full max-w-md overflow-hidden">
+            <div className="flex items-start gap-3 border-b border-v5-line p-4">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-v5-gold-soft text-v5-gold-ink">
+                <span className="text-[18px] font-bold">!</span>
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-v5-ink">
+                  Có vẻ đây là số phát sinh
+                </h3>
+                <p className="mt-1 text-[12px] text-v5-muted">
+                  Số bạn nhập nhỏ hơn lũy kế trước. Chuyển sang{" "}
+                  <b className="text-v5-ink">Phát sinh</b> và lưu lại?
+                </p>
+              </div>
+            </div>
+            <div className="max-h-32 overflow-y-auto bg-v5-bg p-3 text-[11px] text-v5-muted">
+              {cumulativePrompt.message}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-v5-line p-3">
+              <Button
+                variant="outline"
+                onClick={() => setCumulativePrompt(null)}
+                disabled={promptSaving}
+              >
+                Hủy
+              </Button>
+              <Button onClick={retryAsIncremental} disabled={promptSaving}>
+                {promptSaving ? "Đang lưu..." : "Chuyển sang Phát sinh và lưu lại"}
+              </Button>
             </div>
           </Card>
         </div>
