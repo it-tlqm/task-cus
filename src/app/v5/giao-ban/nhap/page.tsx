@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -145,7 +145,8 @@ export default function V5EntryPage() {
   const [initial, setInitial] = useState<Record<string, string>>({});
   const [modes, setModes] = useState<Record<string, "INCREMENTAL" | "CUMULATIVE">>({});
   const [initialModes, setInitialModes] = useState<Record<string, "INCREMENTAL" | "CUMULATIVE">>({});
-  const [globalMode, setGlobalMode] = useState<"INCREMENTAL" | "CUMULATIVE">("INCREMENTAL");
+  const [globalMode, setGlobalMode] = useState<"INCREMENTAL" | "CUMULATIVE">("CUMULATIVE");
+  const globalModeRef = useRef<"INCREMENTAL" | "CUMULATIVE">("CUMULATIVE");
   const [cumulativePrompt, setCumulativePrompt] = useState<{
     period: EntryPeriod;
     entries: Array<{
@@ -218,14 +219,22 @@ export default function V5EntryPage() {
           for (const value of metric.values) {
             const key = `${metric.id}|${value.classificationId}`;
             if (metric.valueKind === "FLOW") {
-              const cumulativeBase =
-                value.valueBase == null
-                  ? null
-                  : metric.inputMode === "CUMULATIVE"
-                    ? value.valueBase
-                    : (value.openingBalanceBase ?? 0) + value.valueBase;
-              next[key] = baseToInput(cumulativeBase, metric);
-              nextModes[key] = "CUMULATIVE";
+              if (globalModeRef.current === "CUMULATIVE") {
+                const cumulativeBase =
+                  value.valueBase == null
+                    ? null
+                    : metric.inputMode === "CUMULATIVE"
+                      ? value.valueBase
+                      : (value.openingBalanceBase ?? 0) + value.valueBase;
+                next[key] = baseToInput(cumulativeBase, metric);
+              } else {
+                const increment =
+                  metric.inputMode === "CUMULATIVE"
+                    ? value.enteredValueBase ?? value.valueBase
+                    : value.valueBase;
+                next[key] = baseToInput(increment, metric);
+              }
+              nextModes[key] = globalModeRef.current;
             } else {
               next[key] = baseToInput(value.enteredValueBase ?? value.valueBase, metric);
               nextModes[key] = value.inputMode || "INCREMENTAL";
@@ -237,7 +246,7 @@ export default function V5EntryPage() {
       setInitial(next);
       setModes(nextModes);
       setInitialModes(nextModes);
-      setGlobalMode("CUMULATIVE");
+      setGlobalMode(globalModeRef.current);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Không tải được số liệu");
     } finally {
@@ -285,36 +294,37 @@ export default function V5EntryPage() {
   }, [values, initial, modes, initialModes]);
 
   const applyGlobalMode = (mode: "INCREMENTAL" | "CUMULATIVE") => {
+    globalModeRef.current = mode;
     setGlobalMode(mode);
-    setModes((prev) => {
-      const next = { ...prev };
-      for (const key of modeEligibleKeys) next[key] = mode;
-      return next;
-    });
-    setValues((prev) => {
-      const next = { ...prev };
-      for (const { metric, value } of allValues) {
-        const key = `${metric.id}|${value.classificationId}`;
-        if (!modeEligibleKeys.has(key)) continue;
-        const storageMode = metric.inputMode === "CUMULATIVE" ? "CUMULATIVE" : "INCREMENTAL";
-        if (mode === "INCREMENTAL") {
-          next[key] = baseToInput(
-            storageMode === "CUMULATIVE" ? value.enteredValueBase ?? value.valueBase : value.valueBase,
-            metric
-          );
-        } else {
-          next[key] = baseToInput(
-            storageMode === "CUMULATIVE"
-              ? value.valueBase
-              : value.valueBase != null
-                ? (value.openingBalanceBase ?? 0) + value.valueBase
-                : null,
-            metric
-          );
-        }
+    // Đổi kiểu nhập chỉ là đổi cách hiển thị cùng một số liệu.
+    // Cập nhật cả values và initial để không sinh ra "thay đổi chưa lưu" giả.
+    const nextValues: Record<string, string> = {};
+    const nextModes: Record<string, "INCREMENTAL" | "CUMULATIVE"> = {};
+    for (const { metric, value } of allValues) {
+      const key = `${metric.id}|${value.classificationId}`;
+      if (!modeEligibleKeys.has(key)) continue;
+      const storageMode = metric.inputMode === "CUMULATIVE" ? "CUMULATIVE" : "INCREMENTAL";
+      if (mode === "INCREMENTAL") {
+        nextValues[key] = baseToInput(
+          storageMode === "CUMULATIVE" ? value.enteredValueBase ?? value.valueBase : value.valueBase,
+          metric
+        );
+      } else {
+        nextValues[key] = baseToInput(
+          storageMode === "CUMULATIVE"
+            ? value.valueBase
+            : value.valueBase != null
+              ? (value.openingBalanceBase ?? 0) + value.valueBase
+              : null,
+          metric
+        );
       }
-      return next;
-    });
+      nextModes[key] = mode;
+    }
+    setModes((prev) => ({ ...prev, ...nextModes }));
+    setInitialModes((prev) => ({ ...prev, ...nextModes }));
+    setValues((prev) => ({ ...prev, ...nextValues }));
+    setInitial((prev) => ({ ...prev, ...nextValues }));
   };
 
   const guardUnsaved = useCallback(() => {
