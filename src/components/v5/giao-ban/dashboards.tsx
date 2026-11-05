@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -615,6 +616,17 @@ export function ThueDashboard({
           />
         ))}
       </div>
+
+      {monthPercent == null && (
+        <div className="flex justify-end">
+          <Link
+            href="/giao-ban/cau-hinh?tab=TARGET&metric=THU_NSNN"
+            className="text-[11px] font-semibold text-v5-accent hover:underline"
+          >
+            Nhập chỉ tiêu giao tháng để tính % hoàn thành →
+          </Link>
+        </div>
+      )}
 
       <div className="grid gap-3 xl:grid-cols-[1fr_1.3fr]">
         <Card className="p-3">
