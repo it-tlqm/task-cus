@@ -318,11 +318,14 @@ export default function V5EntryPage() {
   };
 
   const guardUnsaved = useCallback(() => {
+    // Đang lưu/đang tải lại thì không chặn chuyển kỳ — tránh hộp thoại "chưa lưu"
+    // xuất hiện ngay sau khi bấm Lưu.
+    if (saving || loading) return true;
     if (changedCount === 0) return true;
     return window.confirm(
       `Bạn có ${changedCount} thay đổi chưa lưu. Chuyển kỳ sẽ bỏ các thay đổi này. Tiếp tục?`
     );
-  }, [changedCount]);
+  }, [changedCount, saving, loading]);
 
   useEffect(() => {
     if (changedCount === 0) return;
@@ -414,6 +417,27 @@ export default function V5EntryPage() {
         saved += Number(json.saved || 0);
         promoted += Number(json.promotedToReal || 0);
       }
+      // Đánh dấu ngay các ô vừa lưu là "đã lưu" để không hiện hộp thoại
+      // "còn thay đổi chưa lưu" trong lúc chờ tải lại dữ liệu.
+      setInitial((prev) => {
+        const next = { ...prev };
+        for (const list of byPeriod.values()) {
+          for (const entry of list) {
+            const key = `${entry.metricId}|${entry.classificationId}`;
+            next[key] = values[key] || "";
+          }
+        }
+        return next;
+      });
+      setInitialModes((prev) => {
+        const next = { ...prev };
+        for (const list of byPeriod.values()) {
+          for (const entry of list) {
+            next[`${entry.metricId}|${entry.classificationId}`] = entry.inputMode;
+          }
+        }
+        return next;
+      });
       toast.success(
         `Đã lưu ${saved} ô · ${fmtDate(date)}` +
           (promoted > 0 ? ` · ${promoted} số DEMO đã chuyển thành số thật` : ""),
@@ -450,6 +474,21 @@ export default function V5EntryPage() {
         );
       }
       setModes((prev) => {
+        const next = { ...prev };
+        for (const entry of entries) {
+          next[`${entry.metricId}|${entry.classificationId}`] = "INCREMENTAL";
+        }
+        return next;
+      });
+      setInitial((prev) => {
+        const next = { ...prev };
+        for (const entry of entries) {
+          const key = `${entry.metricId}|${entry.classificationId}`;
+          next[key] = values[key] || "";
+        }
+        return next;
+      });
+      setInitialModes((prev) => {
         const next = { ...prev };
         for (const entry of entries) {
           next[`${entry.metricId}|${entry.classificationId}`] = "INCREMENTAL";
