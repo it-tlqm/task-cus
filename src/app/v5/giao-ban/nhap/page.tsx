@@ -952,7 +952,7 @@ export default function V5EntryPage() {
                 />
               </div>
               <span className="shrink-0 text-[11px] text-v5-muted">
-                Đã nhập {visibleFilled}/{visibleTotal} ô
+                Đã nhập {visibleFilled}/{visibleTotal} ô · ngày {fmtDate(date)}
                 {visibleTotal !== total && (
                   <span className="ml-1 text-[10px]">· tổng {filled}/{total}</span>
                 )}
