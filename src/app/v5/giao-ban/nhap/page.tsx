@@ -12,6 +12,7 @@ import {
   CircleHelp,
   Copy,
   Eraser,
+  History,
   Loader2,
   RefreshCw,
   Save,
@@ -138,6 +139,16 @@ function rawFromNumber(value: number): string {
   return String(Number(value.toFixed(6))).replace(".", ",");
 }
 
+const HISTORY_ACTION_LABELS: Record<string, string> = {
+  CREATE: "Tạo mới",
+  UPDATE: "Sửa",
+  DELETE: "Xóa",
+  SUBMIT: "Gửi duyệt",
+  CONFIRM: "Xác nhận",
+  NEEDS_FIX: "Yêu cầu sửa",
+  RECORDED: "Ghi nhận",
+};
+
 export default function V5EntryPage() {
   const [date, setDate] = useState(todayVnStr());
   const [data, setData] = useState<EntryData | null>(null);
@@ -158,6 +169,13 @@ export default function V5EntryPage() {
     message: string;
   } | null>(null);
   const [promptSaving, setPromptSaving] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyRows, setHistoryRows] = useState<any[]>([]);
+  const [historyFrom, setHistoryFrom] = useState("");
+  const [historyTo, setHistoryTo] = useState("");
+  const [historyMetric, setHistoryMetric] = useState("");
+  const [historyAction, setHistoryAction] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [copying, setCopying] = useState(false);
@@ -257,6 +275,36 @@ export default function V5EntryPage() {
   useEffect(() => {
     load(date);
   }, [date, load]);
+
+  const loadHistory = useCallback(async () => {
+    setHistoryLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (historyFrom) params.set("from", historyFrom);
+      if (historyTo) params.set("to", historyTo);
+      if (historyMetric) params.set("metricId", historyMetric);
+      if (historyAction) params.set("action", historyAction);
+      const res = await fetch(`/api/metrics/entry-history?${params.toString()}`, {
+        cache: "no-store",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || "Không tải được lịch sử nhập số liệu");
+      }
+      setHistoryRows(json.data || []);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Không tải được lịch sử nhập số liệu"
+      );
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [historyFrom, historyTo, historyMetric, historyAction]);
+
+  useEffect(() => {
+    if (!historyOpen) return;
+    loadHistory();
+  }, [historyOpen, loadHistory]);
 
   const allValues = useMemo(
     () => (data?.groups || []).flatMap((group) => group.metrics.flatMap((metric) => metric.values.map((value) => ({ metric, value })))),
@@ -769,6 +817,17 @@ export default function V5EntryPage() {
             aria-label="Làm mới"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setHistoryFrom(`${date.slice(0, 7)}-01`);
+              setHistoryTo(date);
+              setHistoryOpen(true);
+            }}
+          >
+            <History className="h-3.5 w-3.5" /> Lịch sử nhập
           </Button>
           <Button variant="outline" size="sm" asChild>
             <Link
@@ -1291,6 +1350,177 @@ export default function V5EntryPage() {
               </Button>
               <Button onClick={retryAsIncremental} disabled={promptSaving}>
                 {promptSaving ? "Đang lưu..." : "Chuyển sang Phát sinh và lưu lại"}
+              </Button>
+            </div>
+          </Card>
+        </div>
+      )}
+      {historyOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <Card className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-v5-line p-4">
+              <div className="flex items-center gap-2">
+                <History className="h-4 w-4 text-v5-accent" />
+                <div>
+                  <h3 className="text-sm font-semibold text-v5-ink">Lịch sử nhập số liệu</h3>
+                  <p className="text-[11px] text-v5-muted">
+                    Lọc theo thời gian nhập · giá trị cũ → mới
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryOpen(false)}
+                className="rounded-md p-1 text-v5-muted hover:bg-v5-bg hover:text-v5-ink"
+                aria-label="Đóng"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-end gap-2 border-b border-v5-line bg-v5-bg p-3">
+              <label className="flex flex-col gap-1 text-[10px] font-semibold text-v5-muted">
+                Nhập từ ngày
+                <input
+                  type="date"
+                  value={historyFrom}
+                  onChange={(e) => setHistoryFrom(e.target.value)}
+                  className="h-8 rounded border border-v5-line bg-v5-surface px-2 text-[11px] text-v5-ink"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[10px] font-semibold text-v5-muted">
+                Đến ngày
+                <input
+                  type="date"
+                  value={historyTo}
+                  onChange={(e) => setHistoryTo(e.target.value)}
+                  className="h-8 rounded border border-v5-line bg-v5-surface px-2 text-[11px] text-v5-ink"
+                />
+              </label>
+              <label className="flex min-w-[220px] flex-col gap-1 text-[10px] font-semibold text-v5-muted">
+                Chỉ tiêu
+                <select
+                  value={historyMetric}
+                  onChange={(e) => setHistoryMetric(e.target.value)}
+                  className="h-8 rounded border border-v5-line bg-v5-surface px-2 text-[11px] text-v5-ink"
+                >
+                  <option value="">Tất cả chỉ tiêu</option>
+                  {Array.from(
+                    new Map(
+                      (data?.groups || []).flatMap((group) =>
+                        group.metrics.map(
+                          (metric) => [metric.id, { id: metric.id, name: metric.name }] as const
+                        )
+                      )
+                    ).values()
+                  ).map((metric) => (
+                    <option key={metric.id} value={metric.id}>
+                      {metric.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-[10px] font-semibold text-v5-muted">
+                Hành động
+                <select
+                  value={historyAction}
+                  onChange={(e) => setHistoryAction(e.target.value)}
+                  className="h-8 rounded border border-v5-line bg-v5-surface px-2 text-[11px] text-v5-ink"
+                >
+                  <option value="">Tất cả</option>
+                  {Object.entries(HISTORY_ACTION_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => loadHistory()}
+                disabled={historyLoading}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${historyLoading ? "animate-spin" : ""}`} />
+                Tải lại
+              </Button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-auto">
+              <table className="w-full min-w-[900px] text-[11px]">
+                <thead className="sticky top-0 bg-v5-bg text-v5-muted">
+                  <tr>
+                    <th className="px-2 py-2 text-left font-semibold">Thời gian</th>
+                    <th className="px-2 py-2 text-left font-semibold">Chỉ tiêu</th>
+                    <th className="px-2 py-2 text-left font-semibold">Ngày</th>
+                    <th className="px-2 py-2 text-left font-semibold">Hành động</th>
+                    <th className="px-2 py-2 text-right font-semibold">Giá trị cũ → mới</th>
+                    <th className="px-2 py-2 text-left font-semibold">Trạng thái</th>
+                    <th className="px-2 py-2 text-left font-semibold">Người nhập</th>
+                    <th className="px-2 py-2 text-left font-semibold">Lý do</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {historyLoading && (
+                    <tr>
+                      <td colSpan={8} className="px-3 py-6 text-center text-v5-muted">
+                        Đang tải lịch sử…
+                      </td>
+                    </tr>
+                  )}
+                  {!historyLoading && historyRows.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="px-3 py-6 text-center text-v5-muted">
+                        Chưa có lịch sử trong khoảng đã chọn.
+                      </td>
+                    </tr>
+                  )}
+                  {!historyLoading &&
+                    historyRows.map((row) => (
+                      <tr key={row.id} className="border-t border-v5-line hover:bg-v5-bg">
+                        <td className="whitespace-nowrap px-2 py-1.5 text-v5-muted">
+                          {new Date(row.editedAt).toLocaleString("vi-VN")}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <div className="font-semibold text-v5-ink">
+                            {row.metricName || "(bản ghi đã xóa)"}
+                          </div>
+                          <div className="text-[10px] text-v5-muted">
+                            {row.metricCode || ""}
+                            {row.classificationLabel ? ` · ${row.classificationLabel}` : ""}
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-1.5">
+                          {row.entryDate ? fmtDate(row.entryDate) : "—"}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          {HISTORY_ACTION_LABELS[row.action] || row.action}
+                        </td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">
+                          {row.oldValue == null ? "—" : row.oldValue.toLocaleString("vi-VN")}
+                          {" → "}
+                          {row.newValue == null ? "—" : row.newValue.toLocaleString("vi-VN")}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          {row.newStatus || row.oldStatus || "—"}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          {row.editorName || "—"}
+                          {row.editorCode ? (
+                            <span className="ml-1 text-[10px] text-v5-muted">{row.editorCode}</span>
+                          ) : null}
+                        </td>
+                        <td className="px-2 py-1.5 text-v5-muted">{row.reason || ""}</td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex items-center justify-between border-t border-v5-line p-3 text-[11px] text-v5-muted">
+              <span>{historyRows.length} bản ghi (tối đa 200 gần nhất)</span>
+              <Button variant="outline" size="sm" onClick={() => setHistoryOpen(false)}>
+                Đóng
               </Button>
             </div>
           </Card>
