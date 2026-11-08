@@ -218,9 +218,9 @@ export default function AdminAuditPage() {
                     <td className="py-3 px-3">
                       <span
                         className="px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-v5-accent text-white"
-                        title={ACTION_LABELS[log.action] || log.action}
+                        title={log.action}
                       >
-                        {log.action}
+                        {ACTION_LABELS[log.action] || log.action}
                       </span>
                     </td>
                     <td className="py-3 px-4 text-v5-muted font-medium">
