@@ -107,7 +107,7 @@ export async function GET(req: NextRequest) {
       ipAddress: e.ipAddress || null,
       oldData: e.oldData,
       newData: e.newData,
-      status: e.action.includes("BLOCKED")
+      status: e.action.includes("BLOCKED") || e.action.includes("REJECTED")
         ? "BLOCKED"
         : e.action.includes("ISSUE") || e.action.includes("WARNING")
         ? "WARNING"

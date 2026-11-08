@@ -170,7 +170,7 @@ export default function CauHinhSoLieuPage() {
     expectDaily: false,
     entryPeriod: "WEEK",
     inputMode: "INCREMENTAL",
-    allowBackdateDays: 0,
+    allowBackdateDays: -1,
     sortOrder: 0,
   });
   const [newClass, setNewClass] = useState<any>({ code: "", label: "" });

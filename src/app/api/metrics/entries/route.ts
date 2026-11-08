@@ -94,6 +94,8 @@ export async function GET(req: NextRequest) {
     const period = entryPeriod ? entryPeriodBounds(entryPeriod, dateOnlyToStr(date)) : null;
     const entryDate = period ? dateOnlyFromStr(period.end) : date;
     if (!entryDate) return jsonError("Ngày kết thúc kỳ không hợp lệ", 400);
+    const periodStart = period ? dateOnlyFromStr(period.start) : null;
+    const periodEnd = period ? dateOnlyFromStr(period.end) : null;
 
     const perms = await resolveEntryPerms(user);
 
@@ -205,13 +207,18 @@ export async function GET(req: NextRequest) {
 
         const classes = classesByMetric.get(m.id) || [];
         const lines = classes.length > 0 ? classes.map((c) => ({ classificationId: c.id, label: c.label })) : [{ classificationId: "", label: "" }];
+        const dateAllowed =
+          period && periodStart && periodEnd
+            ? isEntryPeriodAllowed(periodStart, periodEnd, today, p.backdateDays, perms, m)
+            : isEntryDateAllowed(entryDate, today, p.backdateDays, perms, m);
 
         const values = lines.map((ln) => {
           const e = entryMap.get(entryKey(m.id, ln.classificationId)) || null;
           const status = e?.status || "";
           const canEdit =
-            perms.all ||
-            (p.canEnter && (status === "" || status === "DRAFT" || status === "RECORDED" || status === "NEEDS_FIX"));
+            dateAllowed.ok &&
+            (perms.all ||
+              (p.canEnter && (status === "" || status === "DRAFT" || status === "RECORDED" || status === "NEEDS_FIX")));
           const canSubmit =
             (perms.all || p.canEnter) && m.requireConfirm && (status === "" || status === "DRAFT" || status === "NEEDS_FIX" || status === "RECORDED");
           const canConfirm = (perms.all || p.canConfirm) && status === "SUBMITTED";
@@ -259,6 +266,7 @@ export async function GET(req: NextRequest) {
           backdateDays: perms.all ? -1 : p.backdateDays,
           entryPeriod: metricEntryPeriod(m),
           inputMode: metricInputMode(m),
+          editBlockedReason: dateAllowed.ok ? null : dateAllowed.reason || null,
           values,
         });
       }
@@ -293,13 +301,17 @@ export async function GET(req: NextRequest) {
 // ============================================================
 
 export async function POST(req: NextRequest) {
+  let auditUserId: string | undefined;
+  let auditItems: any[] = [];
   try {
     const user = await authenticateRequest(req);
     if (!user) return jsonError("Yêu cầu đăng nhập", 401);
+    auditUserId = user.id;
 
     const body = await req.json().catch(() => null);
     const items: any[] | null = Array.isArray(body?.entries) ? body.entries : null;
     if (!items || items.length === 0) return jsonError("Không có số liệu để lưu", 400);
+    auditItems = items;
     if (items.length > 300) return jsonError("Một lần lưu tối đa 300 ô số liệu", 400);
 
     const entryPeriodRaw = body?.entryPeriod;
@@ -338,6 +350,33 @@ export async function POST(req: NextRequest) {
     const classificationKeys = new Set(
       classificationRows.map((row) => `${row.metricId}|${row.id}`)
     );
+
+    // Ghi nhật ký các lần lưu bị từ chối để lãnh đạo/quản trị biết vì sao
+    // người dùng không nhập được số liệu (trước đây chỉ có log thành công).
+    const auditRejectedEntries = async (
+      reason: string,
+      details: { index: number; message: string }[]
+    ) => {
+      if (!auditUserId) return;
+      await recordAuditEvent({
+        actorId: auditUserId,
+        action: "METRIC_ENTRIES_REJECTED",
+        resourceType: "MetricEntry",
+        newData: {
+          reason,
+          date: periodEnd ? dateOnlyToStr(periodEnd) : String(body?.periodDate || ""),
+          entryPeriod: entryPeriod || null,
+          count: items.length,
+          entries: items.slice(0, 50).map((it: any) => ({
+            metric: metricById.get(String(it.metricId || ""))?.code || String(it.metricId || ""),
+            classificationId: it.classificationId || "",
+            value: it.value,
+            inputMode: it.inputMode || null,
+          })),
+          errors: details.slice(0, 50),
+        },
+      });
+    };
 
     // ---- Kiểm tra từng dòng ----
     const prepared: {
@@ -440,6 +479,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (errors.length > 0) {
+      await auditRejectedEntries("VALIDATION", errors);
       return NextResponse.json({ success: false, error: "Có số liệu không hợp lệ — chưa lưu gì", errors }, { status: 400 });
     }
 
@@ -474,6 +514,7 @@ export async function POST(req: NextRequest) {
       row.valueBase = normalized;
     }
     if (conversionErrors.length > 0) {
+      await auditRejectedEntries("CUMULATIVE_LT_OPENING", conversionErrors);
       return NextResponse.json(
         {
           success: false,
@@ -677,7 +718,29 @@ export async function POST(req: NextRequest) {
       period,
     });
   } catch (error: any) {
-    if (typeof error?.message === "string" && error.message.startsWith("ENTRY_LOCKED:")) {
+    const reason =
+      typeof error?.message === "string" && error.message.startsWith("ENTRY_LOCKED:")
+        ? "ENTRY_LOCKED"
+        : "ERROR";
+    if (auditUserId) {
+      await recordAuditEvent({
+        actorId: auditUserId,
+        action: "METRIC_ENTRIES_REJECTED",
+        resourceType: "MetricEntry",
+        newData: {
+          reason,
+          message: String(error?.message || error),
+          count: auditItems.length,
+          entries: auditItems.slice(0, 50).map((it: any) => ({
+            metricId: it.metricId || "",
+            classificationId: it.classificationId || "",
+            value: it.value,
+            inputMode: it.inputMode || null,
+          })),
+        },
+      });
+    }
+    if (reason === "ENTRY_LOCKED") {
       const name = error.message.slice("ENTRY_LOCKED:".length);
       return jsonError(`"${name}": số liệu đã gửi kiểm tra/xác nhận — chỉ lãnh đạo được sửa`, 403);
     }

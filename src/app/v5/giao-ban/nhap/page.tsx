@@ -67,6 +67,7 @@ interface EntryMetric {
   entryPeriod: EntryPeriod;
   period?: { type: EntryPeriod; start: string; end: string; key: string; label: string } | null;
   inputMode?: "INCREMENTAL" | "CUMULATIVE";
+  editBlockedReason?: string | null;
   values: EntryValue[];
 }
 
@@ -178,6 +179,7 @@ export default function V5EntryPage() {
   const [historyAction, setHistoryAction] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
   const [onlyTodo, setOnlyTodo] = useState(false);
   const [keyOnly, setKeyOnly] = useState(false);
@@ -192,6 +194,7 @@ export default function V5EntryPage() {
 
   const load = useCallback(async (day: string) => {
     setLoading(true);
+    setSaveError(null);
     try {
       const responses = await Promise.all(
         ENTRY_PERIODS.map(async (period) => {
@@ -444,6 +447,7 @@ export default function V5EntryPage() {
       return;
     }
     setSaving(true);
+    setSaveError(null);
     try {
       let saved = 0;
       let promoted = 0;
@@ -502,7 +506,9 @@ export default function V5EntryPage() {
       );
       await load(date);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Không lưu được số liệu");
+      const message = error instanceof Error ? error.message : "Không lưu được số liệu";
+      setSaveError(message);
+      toast.error(message);
     } finally {
       setSaving(false);
     }
@@ -511,6 +517,7 @@ export default function V5EntryPage() {
   const retryAsIncremental = async () => {
     if (!cumulativePrompt || promptSaving) return;
     setPromptSaving(true);
+    setSaveError(null);
     try {
       const entries = cumulativePrompt.entries.map((entry) => ({
         ...entry,
@@ -559,7 +566,9 @@ export default function V5EntryPage() {
       );
       await load(date);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Không lưu được số liệu");
+      const message = error instanceof Error ? error.message : "Không lưu được số liệu";
+      setSaveError(message);
+      toast.error(message);
     } finally {
       setPromptSaving(false);
     }
@@ -785,6 +794,18 @@ export default function V5EntryPage() {
     return raw.trim() !== "";
   }).length;
 
+  const blockedReasons = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const group of visibleGroups) {
+      for (const metric of group.metrics) {
+        if (!metric.editBlockedReason) continue;
+        map.set(metric.editBlockedReason, (map.get(metric.editBlockedReason) || 0) + 1);
+      }
+    }
+    return Array.from(map.entries());
+  }, [visibleGroups]);
+  const blockedCount = blockedReasons.reduce((sum, [, count]) => sum + count, 0);
+
   return (
     <div className="space-y-3 pb-24 lg:pb-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
@@ -804,7 +825,7 @@ export default function V5EntryPage() {
             <h1 className="text-2xl font-semibold tracking-tight text-v5-ink">Nhập số liệu</h1>
           </div>
           <p className="mt-1 text-sm text-v5-muted">
-            Chỉ hiện chỉ tiêu bạn được phân công. Số theo kỳ là tổng phát sinh trong kỳ, lưu tại ngày cuối kỳ.
+            Chỉ hiện chỉ tiêu bạn được phân công. Có thể chọn ngày trước để nhập bù. Số theo kỳ là tổng phát sinh trong kỳ, lưu tại ngày cuối kỳ.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -855,6 +876,43 @@ export default function V5EntryPage() {
           {" "}Mỗi dòng tự lưu tại ngày cuối kỳ tương ứng — xem cột Kỳ nhập.
         </span>
       </div>
+
+      {saveError && (
+        <div className="flex items-start justify-between gap-3 rounded-lg border border-v5-danger/30 bg-v5-danger-soft px-3 py-2 text-[11px] text-v5-danger">
+          <div>
+            <div className="font-semibold">Không lưu được số liệu</div>
+            <div className="mt-0.5">{saveError}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSaveError(null)}
+            className="shrink-0 rounded p-0.5 hover:bg-white/40"
+            aria-label="Đóng thông báo lỗi"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {blockedCount > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-v5-gold/30 bg-v5-gold-soft px-3 py-2 text-[11px] text-v5-gold-ink">
+          <span>
+            <b>{blockedCount} chỉ tiêu</b> không thể nhập tại ngày <b>{fmtDate(date)}</b>.
+            {blockedReasons[0] ? ` ${blockedReasons[0][0]}` : ""}
+          </span>
+          {date !== (data?.today || todayVnStr()) && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (guardUnsaved()) setDate(data?.today || todayVnStr());
+              }}
+            >
+              Về hôm nay
+            </Button>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-end gap-3 border-b border-v5-line pb-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -1128,6 +1186,11 @@ export default function V5EntryPage() {
                                           Kỳ {ENTRY_PERIOD_LABELS[metric.entryPeriod].toLowerCase()}
                                         </Badge>
                                       )}
+                                      {metric.editBlockedReason && (
+                                        <Badge variant="outline" title={metric.editBlockedReason}>
+                                          Khóa ngày
+                                        </Badge>
+                                      )}
                                     </div>
                                     <div className="mt-0.5 text-[10px] text-v5-muted">
                                       {metric.valueKind === "FLOW" ? "Phát sinh / Lũy kế" : "Số dư"}
@@ -1154,6 +1217,7 @@ export default function V5EntryPage() {
                                     value={values[key] ?? ""}
                                     onValueChange={(raw) => setValues((prev) => ({ ...prev, [key]: raw }))}
                                     disabled={!value.canEdit || saving}
+                                    title={metric.editBlockedReason || undefined}
                                     onKeyDown={focusNextInput}
                                     data-entry-input="true"
                                     placeholder={
