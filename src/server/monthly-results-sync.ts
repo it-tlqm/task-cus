@@ -128,11 +128,12 @@ export async function syncMonthlyResultsFromTasks(
     const reworkCount = reworkByTask.get(task.id) ?? 0;
 
     const idempotencyKey = `task:${task.id}:${year}-${month}`;
+    // Ràng buộc unique của MonthlyWorkResult là (personId, workItemId) toàn cục,
+    // không theo tháng. Phải tìm bản ghi cũ trên mọi kỳ; nếu chỉ lọc theo tháng
+    // hiện tại sẽ bỏ sót kết quả tháng trước và create() bị P2002.
     const existing = await prisma.monthlyWorkResult.findFirst({
       where: {
         personId,
-        periodYear: year,
-        periodMonth: month,
         OR: [
           { taskId: task.id },
           { idempotencyKey },
@@ -174,15 +175,34 @@ export async function syncMonthlyResultsFromTasks(
         data,
       });
     } else {
-      await prisma.monthlyWorkResult.create({
-        data: {
-          ...data,
-          personId,
-          periodYear: year,
-          periodMonth: month,
-          idempotencyKey,
-        },
-      });
+      try {
+        await prisma.monthlyWorkResult.create({
+          data: {
+            ...data,
+            personId,
+            periodYear: year,
+            periodMonth: month,
+            idempotencyKey,
+          },
+        });
+      } catch (err: any) {
+        // Hai tiến trình đồng bộ chạy đồng thời: unique index chặn ở tầng DB.
+        // Tìm lại bản ghi vừa được tiến trình kia tạo và cập nhật thay vì báo lỗi.
+        if (err?.code !== "P2002") throw err;
+        const raced = await prisma.monthlyWorkResult.findFirst({
+          where: {
+            personId,
+            OR: [
+              { taskId: task.id },
+              { idempotencyKey },
+              ...(task.workItemId ? [{ workItemId: task.workItemId }] : []),
+            ],
+          },
+          select: { id: true },
+        });
+        if (!raced) throw err;
+        await prisma.monthlyWorkResult.update({ where: { id: raced.id }, data });
+      }
     }
   }
   return { processed: tasks.length };
@@ -283,15 +303,28 @@ export async function syncMonthlyResultsFromWorkItems(
         data,
       });
     } else {
-      await prisma.monthlyWorkResult.create({
-        data: {
-          ...data,
-          personId,
-          periodYear: year,
-          periodMonth: month,
-          idempotencyKey,
-        },
-      });
+      try {
+        await prisma.monthlyWorkResult.create({
+          data: {
+            ...data,
+            personId,
+            periodYear: year,
+            periodMonth: month,
+            idempotencyKey,
+          },
+        });
+      } catch (err: any) {
+        if (err?.code !== "P2002") throw err;
+        const raced = await prisma.monthlyWorkResult.findFirst({
+          where: {
+            personId,
+            OR: [{ workItemId: item.id }, { idempotencyKey }],
+          },
+          select: { id: true },
+        });
+        if (!raced) throw err;
+        await prisma.monthlyWorkResult.update({ where: { id: raced.id }, data });
+      }
     }
   }
   return { processed: items.length };
@@ -381,15 +414,31 @@ export async function syncMonthlyResultsFromParticipants(
     if (existing) {
       await prisma.monthlyWorkResult.update({ where: { id: existing.id }, data });
     } else {
-      await prisma.monthlyWorkResult.create({
-        data: {
-          ...data,
-          personId,
-          periodYear: year,
-          periodMonth: month,
-          idempotencyKey,
-        },
-      });
+      try {
+        await prisma.monthlyWorkResult.create({
+          data: {
+            ...data,
+            personId,
+            periodYear: year,
+            periodMonth: month,
+            idempotencyKey,
+          },
+        });
+      } catch (err: any) {
+        if (err?.code !== "P2002") throw err;
+        const raced = await prisma.monthlyWorkResult.findFirst({
+          where: {
+            personId,
+            OR: [
+              { idempotencyKey },
+              { subjectKind: "TASK_COLLABORATOR", subjectId: part.id },
+            ],
+          },
+          select: { id: true },
+        });
+        if (!raced) throw err;
+        await prisma.monthlyWorkResult.update({ where: { id: raced.id }, data });
+      }
     }
   }
 
