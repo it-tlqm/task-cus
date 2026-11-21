@@ -150,6 +150,8 @@ const HISTORY_ACTION_LABELS: Record<string, string> = {
   RECORDED: "Ghi nhận",
 };
 
+const INPUT_MODE_STORAGE_KEY = "giao-ban:input-mode";
+
 export default function V5EntryPage() {
   const [date, setDate] = useState(todayVnStr());
   const [data, setData] = useState<EntryData | null>(null);
@@ -275,6 +277,20 @@ export default function V5EntryPage() {
     }
   }, []);
 
+  // Ghi nhớ kiểu nhập người dùng đã chọn giữa các phiên.
+  // Mặc định vẫn là Lũy kế cho người mới; ai đã chuyển sang Phát sinh thì giữ nguyên.
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(INPUT_MODE_STORAGE_KEY);
+      if (saved === "INCREMENTAL" || saved === "CUMULATIVE") {
+        globalModeRef.current = saved;
+        setGlobalMode(saved);
+      }
+    } catch {
+      // Trình duyệt chặn localStorage — giữ mặc định.
+    }
+  }, []);
+
   useEffect(() => {
     load(date);
   }, [date, load]);
@@ -347,6 +363,11 @@ export default function V5EntryPage() {
   const applyGlobalMode = (mode: "INCREMENTAL" | "CUMULATIVE") => {
     globalModeRef.current = mode;
     setGlobalMode(mode);
+    try {
+      window.localStorage.setItem(INPUT_MODE_STORAGE_KEY, mode);
+    } catch {
+      // ignore
+    }
     // Đổi kiểu nhập chỉ là đổi cách hiển thị cùng một số liệu.
     // Cập nhật cả values và initial để không sinh ra "thay đổi chưa lưu" giả.
     const nextValues: Record<string, string> = {};
