@@ -1,8 +1,17 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
-import { assertSafeDatabaseTarget } from "../scripts/lib/prod-guard";
 
-assertSafeDatabaseTarget("prisma/seed.ts", process.env.DATABASE_URL);
+// Hàng rào tự chứa (không import từ scripts/ vì .vercelignore loại trừ scripts/ khi build).
+const SEED_DB_URL = String(process.env.DATABASE_URL || "").trim();
+if (
+  /ekswvjbpqblssxcdwagi|\.supabase\.co\b|\.supabase\.com\b|pooler\.supabase\./i.test(SEED_DB_URL) &&
+  !process.argv.includes("--confirm-production=TOI_CHAP_NHAN_XOA_PROD")
+) {
+  console.error(
+    "[CHAN AN TOAN] prisma/seed.ts TU CHOI XOA/NAP DEMO LEN CSDL CLOUD/PRODUCTION! Truyen --confirm-production=TOI_CHAP_NHAN_XOA_PROD neu thuc su muon chay."
+  );
+  process.exit(1);
+}
 
 const prisma = new PrismaClient();
 
