@@ -746,7 +746,18 @@ export async function PATCH(
       : undefined;
 
     // YC-03.7: nhiệm vụ đã nghiệm thu/khóa thì nội dung bị đóng băng — chỉ đổi trạng thái theo quy trình
-    const contentFields = ["title", "description", "priority", "currentDeadline", "expectedResultText", "ownerId", "assignees"];
+    const contentFields = [
+      "title",
+      "description",
+      "priority",
+      "currentDeadline",
+      "expectedResultText",
+      "ownerId",
+      "assignees",
+      "sourceKind",
+      "sourceRefId",
+      "assignedQty",
+    ];
     const touchesContent = changedFields.some((f) => contentFields.includes(f));
     const onlyStatusChange = status !== undefined && !touchesContent;
     // Đã trình duyệt: khóa nội dung cho đến khi lãnh đạo quyết định (tránh sửa lén hồ sơ đang xem).

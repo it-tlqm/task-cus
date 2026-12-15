@@ -134,13 +134,20 @@ export function permForMetric(
   if (perms.all) return { canEnter: true, canConfirm: true, backdateDays: -1 };
   let canEnter = false;
   let canConfirm = false;
+  // Quy ước: -1 là không giới hạn (+∞); không bao giờ để giá trị dương thu hẹp mức không giới hạn.
   let backdate = metric.allowBackdateDays;
   for (const a of perms.assignments) {
     const match = a.metricId ? a.metricId === metric.id : a.groupId === metric.groupId;
     if (!match) continue;
     if (a.canEnter) canEnter = true;
     if (a.canConfirm) canConfirm = true;
-    if (a.allowBackdateDays !== null && a.allowBackdateDays > backdate) backdate = a.allowBackdateDays;
+    if (a.allowBackdateDays !== null) {
+      if (a.allowBackdateDays < 0 || backdate < 0) {
+        backdate = -1;
+      } else if (a.allowBackdateDays > backdate) {
+        backdate = a.allowBackdateDays;
+      }
+    }
   }
   return { canEnter, canConfirm, backdateDays: backdate };
 }
@@ -476,15 +483,21 @@ export async function computeMetricSummary(
       })
     : [];
 
+  // Trên môi trường vận hành chính thức, loại bỏ bản ghi/mốc DEMO khỏi số liệu tính toán chính thức
+  // (vẫn giữ thống kê dataQuality bên dưới để quản trị biết còn dữ liệu DEMO chưa dọn).
+  const isDemoEnv = String(process.env.NEXT_PUBLIC_ENV_LABEL || "").trim().toUpperCase() === "DEMO";
+  const effectiveEntries = isDemoEnv ? entries : entries.filter((e) => e.dataSource !== "DEMO");
+  const effectiveBaselines = isDemoEnv ? baselines : baselines.filter((b) => b.dataSource !== "DEMO");
+
   // Gộp theo metricId (mọi phân loại)
   const entriesByMetric = new Map<string, EntryRow[]>();
-  for (const e of entries) {
+  for (const e of effectiveEntries) {
     const arr = entriesByMetric.get(e.metricId) || [];
     arr.push(e);
     entriesByMetric.set(e.metricId, arr);
   }
   const baselinesByMetric = new Map<string, BaselineRow[]>();
-  for (const b of baselines) {
+  for (const b of effectiveBaselines) {
     const arr = baselinesByMetric.get(b.metricId) || [];
     arr.push(b);
     baselinesByMetric.set(b.metricId, arr);

@@ -10,6 +10,7 @@ import {
   syncMonthlyResultsFromParticipants,
 } from "@/server/monthly-results-sync";
 import { recordAuditEvent } from "@/server/audit";
+import { todayInVietnam } from "@/server/work-dates";
 
 // YC-12: kết quả sản phẩm thực tế theo tháng. Chưa chấm điểm (YC-14) — chỉ số liệu thô.
 
@@ -35,9 +36,9 @@ export async function GET(req: NextRequest) {
       return jsonError("Quản trị kỹ thuật không có quyền xem dữ liệu đánh giá", 403);
     }
     const { searchParams } = new URL(req.url);
-    const now = new Date();
-    const year = parseInt(searchParams.get("year") || String(now.getFullYear()), 10);
-    const month = parseInt(searchParams.get("month") || String(now.getMonth() + 1), 10);
+    const todayVn = todayInVietnam();
+    const year = parseInt(searchParams.get("year") || todayVn.slice(0, 4), 10);
+    const month = parseInt(searchParams.get("month") || todayVn.slice(5, 7), 10);
     if (month < 1 || month > 12) return jsonError("Tháng không hợp lệ", 400);
 
     const requestedPersonId = searchParams.get("personId");
@@ -72,11 +73,8 @@ export async function GET(req: NextRequest) {
       if (!target.ok) return jsonError("Bạn không có quyền xem kết quả của cán bộ này", 403);
       targetPersonId = target.personId;
       personIds = [target.personId];
-
-      // Đồng bộ nhiệm vụ, đầu việc kế hoạch và phần việc phối hợp trước khi đọc.
-      await syncMonthlyResultsFromTasks(target.personId, year, month);
-      await syncMonthlyResultsFromWorkItems(target.personId, year, month);
-      await syncMonthlyResultsFromParticipants(target.personId, year, month);
+      // GET luôn chỉ đọc — đồng bộ chạy qua nút "Đồng bộ KQ tháng" (POST action=sync) hoặc cron
+      // để tránh ghi đè chỉnh sửa thủ công và tránh ghi DB trên mỗi lần xem trang.
     }
 
     const items = await prisma.monthlyWorkResult.findMany({
@@ -570,8 +568,33 @@ export async function PATCH(req: NextRequest) {
     if (!current) return jsonError("Bản ghi không tồn tại", 404);
     const target = await resolveTargetPerson(user, current.personId);
     if (!target.ok) return jsonError("Bạn không có quyền sửa bản ghi này", 403);
+    const isLeader = user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER";
     if (user.role === "STAFF" && current.personId !== user.personId) {
       return jsonError("Cán bộ chỉ được sửa kết quả của chính mình", 403);
+    }
+
+    // Chống tự sửa điểm phạt / số lượng đã đồng bộ: chỉ Lãnh đạo được sửa lateCount, reworkCount
+    // và các trường số liệu/hạn/hệ số trên dòng đồng bộ từ hệ thống.
+    const isSyncedRow = Boolean(current.taskId || current.workItemId || current.subjectKind);
+    if (!isLeader) {
+      if (lateCount !== undefined || reworkCount !== undefined) {
+        return jsonError("Chỉ lãnh đạo mới được điều chỉnh số lần chậm hạn hoặc trả lại làm lại", 403);
+      }
+      if (
+        isSyncedRow &&
+        (assignedQty !== undefined ||
+          completedQty !== undefined ||
+          dueDate !== undefined ||
+          completedDate !== undefined ||
+          productItemId !== undefined ||
+          workItemId !== undefined ||
+          taskId !== undefined)
+      ) {
+        return jsonError(
+          "Dòng kết quả đồng bộ từ nhiệm vụ/đầu việc chỉ cho phép cán bộ bổ sung ghi chú và minh chứng; điều chỉnh số liệu do lãnh đạo thực hiện",
+          403
+        );
+      }
     }
 
     const updateData: any = {};
@@ -687,6 +710,9 @@ export async function DELETE(req: NextRequest) {
     const isOwner = current.personId === user.personId;
     const isLeader = user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER";
     if (!isOwner && !isLeader) return jsonError("Bạn không có quyền xóa bản ghi này", 403);
+    if (!isLeader && (current.taskId || current.workItemId || current.subjectKind)) {
+      return jsonError("Cán bộ không được xóa dòng kết quả đồng bộ từ hệ thống", 403);
+    }
     await prisma.monthlyWorkResult.delete({ where: { id } });
     await recordAuditEvent({
       actorId: user.id, action: "MONTHLY_RESULT_DELETE",

@@ -20,6 +20,7 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 function previousMonth(today: string) {
   const year = Number(today.slice(0, 4));
@@ -35,8 +36,9 @@ export async function GET(req: NextRequest) {
 
   const today = todayInVietnam();
   const { year, month } = previousMonth(today);
-  const start = new Date(year, month - 1, 1, 0, 0, 0, 0);
-  const end = new Date(year, month, 0, 23, 59, 59, 999);
+  // Ranh giới tháng chính xác theo giờ Việt Nam (UTC+7), không phụ thuộc TZ máy chủ Vercel (UTC).
+  const start = new Date(Date.UTC(year, month - 1, 1, -7, 0, 0, 0));
+  const end = new Date(Date.UTC(year, month, 0, 16, 59, 59, 999));
   const startedAt = Date.now();
 
   try {

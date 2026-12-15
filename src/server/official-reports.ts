@@ -125,7 +125,7 @@ async function loadTaskStats(year: number, quarter: number): Promise<TaskStats> 
     }),
     prisma.task.findMany({
       where: {
-        status: "DONE",
+        status: { in: ["DONE", "COMPLETED"] },
         completedDate: { gte: start, lt: end },
       },
       select,
@@ -162,7 +162,7 @@ async function loadTaskStats(year: number, quarter: number): Promise<TaskStats> 
   }
 
   const incomplete = assignedTasks.filter(
-    (task) => task.status !== "DONE" && task.status !== "CANCELED"
+    (task) => task.status !== "DONE" && task.status !== "COMPLETED" && task.status !== "CANCELED"
   );
 
   const MAX_DETAILS = 15;

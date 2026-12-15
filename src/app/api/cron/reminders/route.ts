@@ -13,11 +13,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/server/db";
 import { createNotification, type CreateNotificationInput } from "@/server/notifications";
 import { todayInVietnam } from "@/server/work-dates";
-import { metricEntryPeriod } from "@/lib/metric-entry-period";
+import { entryPeriodBounds, metricEntryPeriod } from "@/lib/metric-entry-period";
 import { isCronAuthorized } from "@/server/cron-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const DAY_MS = 86_400_000;
 
@@ -173,6 +174,10 @@ async function remindAttendance(today: string) {
 
 async function remindMetricEntry(today: string) {
   const todayDate = dayOnly(today);
+  const dow = todayDate.getUTCDay(); // 0=CN, 5=Thứ 6, 6=Thứ 7
+  // Không spam nhắc nhập số liệu vào cuối tuần (Thứ 7, Chủ Nhật)
+  if (dow === 0 || dow === 6) return 0;
+
   const assignments = await prisma.metricEntryAssignment.findMany({
     where: { active: true, canEnter: true },
     select: { personId: true, groupId: true, metricId: true, validFrom: true, validTo: true },
@@ -186,14 +191,34 @@ async function remindMetricEntry(today: string) {
   const dailyMetrics = metrics.filter(
     (m) => m.expectDaily && metricEntryPeriod(m) === "DAY"
   );
-  if (!dailyMetrics.length) return 0;
+  const weeklyMetrics = dow === 5 ? metrics.filter((m) => metricEntryPeriod(m) === "WEEK") : [];
+  if (!dailyMetrics.length && !weeklyMetrics.length) return 0;
 
-  const entries = await prisma.metricDailyEntry.findMany({
-    where: { entryDate: todayDate, metricId: { in: dailyMetrics.map((m) => m.id) } },
-    select: { metricId: true },
-  });
-  const entered = new Set(entries.map((e) => e.metricId));
-  const missing = dailyMetrics.filter((m) => !entered.has(m.id));
+  const weekBounds = entryPeriodBounds("WEEK", today);
+  const [dailyEntries, weeklyEntries] = await Promise.all([
+    dailyMetrics.length
+      ? prisma.metricDailyEntry.findMany({
+          where: { entryDate: todayDate, metricId: { in: dailyMetrics.map((m) => m.id) }, dataSource: { not: "DEMO" } },
+          select: { metricId: true },
+        })
+      : Promise.resolve([]),
+    weeklyMetrics.length
+      ? prisma.metricDailyEntry.findMany({
+          where: {
+            metricId: { in: weeklyMetrics.map((m) => m.id) },
+            entryDate: { gte: dayOnly(weekBounds.start), lte: dayOnly(weekBounds.end) },
+            dataSource: { not: "DEMO" },
+          },
+          select: { metricId: true },
+        })
+      : Promise.resolve([]),
+  ]);
+  const enteredDaily = new Set(dailyEntries.map((e) => e.metricId));
+  const enteredWeekly = new Set(weeklyEntries.map((e) => e.metricId));
+  const missing = [
+    ...dailyMetrics.filter((m) => !enteredDaily.has(m.id)),
+    ...weeklyMetrics.filter((m) => !enteredWeekly.has(m.id)),
+  ];
   if (!missing.length) return 0;
 
   const todayMs = todayDate.getTime();
@@ -210,6 +235,7 @@ async function remindMetricEntry(today: string) {
   }
 
   let sent = 0;
+  const isFriday = dow === 5;
   for (const [personId, names] of byPerson) {
     const preview = names.slice(0, 3).join(", ");
     const more = names.length > 3 ? ` và ${names.length - 3} chỉ tiêu khác` : "";
@@ -217,7 +243,7 @@ async function remindMetricEntry(today: string) {
       recipientId: personId,
       category: "deadline",
       type: "METRIC_ENTRY_REMINDER",
-      title: "Nhắc nhập số liệu hằng ngày",
+      title: isFriday ? "Nhắc nhập số liệu giao ban tuần (Thứ Sáu)" : "Nhắc nhập số liệu hằng ngày",
       content: `Chưa nhập số liệu ngày ${today.split("-").reverse().join("/")}: ${preview}${more}.`,
       tag: "NHẬP SỐ LIỆU",
       tagType: "warning",
