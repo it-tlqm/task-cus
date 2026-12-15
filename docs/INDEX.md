@@ -1,6 +1,7 @@
 # MỤC LỤC TÀI LIỆU DỰ ÁN (docs/) — cập nhật 20/10/2026
 
-> **Đọc nhanh:** bàn giao mới nhất là [HANDOVER_YC31_YC32_2026-10-19.md](HANDOVER_YC31_YC32_2026-10-19.md) (vòng 2, 20/10);
+> **Đọc nhanh:** bàn giao dự án cho T3 Codes (15/12/2026): [HANDOVER_T3CODES_2026-12-15.md](HANDOVER_T3CODES_2026-12-15.md);
+> bàn giao kỹ thuật gần nhất trước đó: [HANDOVER_YC31_YC32_2026-10-19.md](HANDOVER_YC31_YC32_2026-10-19.md) (vòng 2, 20/10);
 > trạng thái phát hành tại [RELEASE_READINESS_YC31_YC32_2026-10-20.md](RELEASE_READINESS_YC31_YC32_2026-10-20.md) — **đã deploy `eee6321`, smoke 55/55, TX chưa kích hoạt**;
 > trạng thái yêu cầu tại [TRANG_THAI_YC_01_29.md](TRANG_THAI_YC_01_29.md);
 > vận hành tại [HUONG_DAN_VAN_HANH_HAI_QUAN.md](HUONG_DAN_VAN_HANH_HAI_QUAN.md).
@@ -9,6 +10,7 @@
 
 | Tài liệu | Nội dung chính |
 | --- | --- |
+| [HANDOVER_T3CODES_2026-12-15.md](HANDOVER_T3CODES_2026-12-15.md) | Bàn giao toàn bộ dự án `task-cus` cho T3 Codes: trạng thái, quyền truy cập, biến môi trường, kiến trúc, runbook, nợ kỹ thuật, checklist bàn giao |
 | [HANDOVER_YC31_YC32_2026-10-19.md](HANDOVER_YC31_YC32_2026-10-19.md) | Bàn giao YC-31/32: kích hoạt TX theo bộ phận, khóa hạn sau duyệt, minh chứng private/fail-closed, DDL idempotent; đã deploy `eee6321`, TX chưa kích hoạt |
 | [RELEASE_READINESS_YC31_YC32_2026-10-20.md](RELEASE_READINESS_YC31_YC32_2026-10-20.md) | Báo cáo phát hành cuối: deploy `eee6321`, backup/restore, DDL Production, smoke 55/55, UI 14/14, điều kiện còn lại |
 | [DEPLOY_CHECKLIST_YC31_YC32_2026-10-20.md](DEPLOY_CHECKLIST_YC31_YC32_2026-10-20.md) | Checklist deploy đã thực hiện: Storage, backup/checksum/restore, DDL, merge/push, smoke, rollback; kèm kết quả cuối |
