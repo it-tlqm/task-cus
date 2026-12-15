@@ -23,8 +23,9 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** Chỉ cho phép hiển thị trực tiếp các loại tệp an toàn; khác ⇒ tải về. */
-const INLINE_MIME = /^(image\/|application\/pdf|text\/|video\/)/i;
+/** Chỉ cho phép hiển thị trực tiếp PDF & ảnh raster an toàn (TUYỆT ĐỐI không inline text/html, image/svg+xml). */
+const SAFE_INLINE_MIME = /^(application\/pdf|image\/(png|jpeg|webp|gif))$/i;
+const DANGEROUS_MIME = /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/javascript|application\/javascript)/i;
 
 function sanitizeFileName(name: string): string {
   return (name || "tep-dinh-kem")
@@ -119,17 +120,20 @@ export async function GET(
       },
     });
 
-    const mime = attachment.mimeType || "application/octet-stream";
-    const disposition = INLINE_MIME.test(mime) ? "inline" : "attachment";
+    const rawMime = (attachment.mimeType || "application/octet-stream").split(";")[0].trim().toLowerCase();
+    const safeInline = SAFE_INLINE_MIME.test(rawMime);
+    const responseMime = DANGEROUS_MIME.test(rawMime) ? "application/octet-stream" : rawMime || "application/octet-stream";
+    const disposition = safeInline ? "inline" : "attachment";
 
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
-        "Content-Type": mime,
+        "Content-Type": responseMime,
         "Content-Length": String(buffer.length),
         "Content-Disposition": `${disposition}; filename="${sanitizeFileName(
           attachment.fileName
         )}"`,
+        "Content-Security-Policy": "sandbox; default-src 'none'",
         "Cache-Control": "private, no-store, max-age=0",
         "X-Content-Type-Options": "nosniff",
       },

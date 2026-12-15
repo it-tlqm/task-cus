@@ -57,7 +57,8 @@ export function getExtension(fileName: string): string {
 
 export function validateEvidenceFile(
   fileName: string,
-  size: number
+  size: number,
+  maxBytes?: number
 ): { ok: true; ext: string; mimeType: string } | { ok: false; message: string } {
   const ext = getExtension(fileName);
   if (!ext) return { ok: false, message: "Tệp không có phần mở rộng — không thể kiểm tra định dạng" };
@@ -68,7 +69,7 @@ export function validateEvidenceFile(
     };
   }
   if (!size || size <= 0) return { ok: false, message: "Tệp rỗng" };
-  const max = getMaxEvidenceBytes();
+  const max = maxBytes ?? getMaxEvidenceBytes();
   if (size > max) {
     return { ok: false, message: `Tệp vượt quá giới hạn ${Math.round(max / 1024 / 1024)} MB` };
   }
@@ -90,14 +91,15 @@ function containsUtf16Le(buffer: Buffer, text: string): boolean {
  */
 export function validateEvidenceContent(
   buffer: Buffer,
-  fileName: string
+  fileName: string,
+  maxBytes?: number
 ): { ok: true; mimeType: string } | { ok: false; message: string } {
   const ext = getExtension(fileName);
   if (!EVIDENCE_ALLOWED_EXTENSIONS.has(ext)) {
     return { ok: false, message: `Định dạng .${ext} không được phép` };
   }
   if (!buffer || buffer.length === 0) return { ok: false, message: "Tệp rỗng" };
-  const max = getMaxEvidenceBytes();
+  const max = maxBytes ?? getMaxEvidenceBytes();
   if (buffer.length > max) {
     return { ok: false, message: `Tệp vượt quá giới hạn ${Math.round(max / 1024 / 1024)} MB` };
   }

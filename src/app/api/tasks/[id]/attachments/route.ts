@@ -6,6 +6,11 @@ import { isTerminalTaskStatus } from "@/server/task-transitions";
 import { recordAuditEvent } from "@/server/audit";
 import { getStorageProvider, ensureAttachmentStorageReady, StorageConfigError } from "@/server/storage";
 import { toClientAttachments, toClientAttachment } from "@/server/attachments";
+import {
+  sanitizeEvidenceFileName,
+  validateEvidenceContent,
+  validateEvidenceFile,
+} from "@/server/work-evidence";
 
 export const dynamic = "force-dynamic";
 
@@ -90,11 +95,15 @@ export async function POST(
 
     const task = await prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, code: true, title: true, unitId: true, ownerId: true },
+      select: { id: true, code: true, title: true, unitId: true, ownerId: true, status: true },
     });
 
     if (!task) {
       return jsonError("Nhiệm vụ không tồn tại", 404);
+    }
+
+    if (isTerminalTaskStatus(task.status)) {
+      return jsonError("Nhiệm vụ đã hoàn thành hoặc đã hủy — không thể đính kèm thêm tệp", 409);
     }
 
     // Chống đính kèm vào task ngoài phạm vi
@@ -106,7 +115,9 @@ export async function POST(
     const formData = await req.formData();
     const file = formData.get("file") as File | null;
     const isSigned = formData.get("isSigned") === "true";
-    const signedBy = (formData.get("signedBy") as string) || (isSigned ? user.fullName : null);
+    const isLeader = user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER";
+    const rawSignedBy = typeof formData.get("signedBy") === "string" ? (formData.get("signedBy") as string).trim() : "";
+    const signedBy = isSigned ? (isLeader && rawSignedBy ? rawSignedBy.slice(0, 120) : user.fullName) : null;
     // Đính file theo bình luận (trao đổi) — file vẫn thuộc task để hiển thị tổng hợp
     const commentId = (formData.get("commentId") as string) || null;
     if (commentId) {
@@ -120,20 +131,26 @@ export async function POST(
       return jsonError("Vui lòng chọn tệp tin cần tải lên", 400);
     }
 
-    // Giới hạn dung lượng: 25 MB
+    // Giới hạn dung lượng: 25 MB (Vercel thực tế giới hạn request ~4,5 MB) + kiểm tra định dạng & magic bytes
     const MAX_FILE_SIZE = 25 * 1024 * 1024;
-    if (file.size > MAX_FILE_SIZE) {
-      return jsonError("Dung lượng tệp vượt quá giới hạn cho phép (Tối đa 25 MB)", 400);
+    const safeFileName = sanitizeEvidenceFileName(file.name);
+    const metaCheck = validateEvidenceFile(safeFileName, file.size, MAX_FILE_SIZE);
+    if (!metaCheck.ok) {
+      return jsonError(metaCheck.message, 400);
     }
 
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
+    const contentCheck = validateEvidenceContent(buffer, safeFileName, MAX_FILE_SIZE);
+    if (!contentCheck.ok) {
+      return jsonError(contentCheck.message, 400);
+    }
 
     const storage = await ensureAttachmentStorageReady();
     const uploadResult = await storage.upload(
       buffer,
-      file.name,
-      file.type || "application/octet-stream",
+      safeFileName,
+      contentCheck.mimeType,
       `task-${task.code}`
     );
 
@@ -141,9 +158,9 @@ export async function POST(
       data: {
         taskId: task.id,
         uploadedById: user.personId,
-        fileName: file.name,
-        fileSize: file.size,
-        mimeType: file.type || "application/octet-stream",
+        fileName: safeFileName,
+        fileSize: buffer.length,
+        mimeType: contentCheck.mimeType,
         storageKey: uploadResult.key,
         fileUrl: uploadResult.url,
         isSigned,
@@ -220,15 +237,23 @@ export async function DELETE(
       return jsonError("Tệp đính kèm không tồn tại trong nhiệm vụ này", 404);
     }
 
-    // Kiểm tra quyền xóa: người upload, chủ nhiệm vụ, hoặc lãnh đạo/admin
+    if (isTerminalTaskStatus(attachment.task.status)) {
+      return jsonError("Nhiệm vụ đã hoàn thành hoặc đã hủy — không thể xóa tệp đính kèm", 409);
+    }
+
+    // Chống IDOR: bắt buộc có quyền WRITE trên đúng nhiệm vụ (chặn SYSTEM_ADMIN & lãnh đạo bộ phận khác)
+    const writeAccess = await verifyTaskAccess(user, taskId, "WRITE");
+    if (!writeAccess.allowed) {
+      return jsonError(writeAccess.reason || "Bạn không có quyền xóa tệp đính kèm này", 403);
+    }
+
+    // Trong phạm vi nhiệm vụ: chỉ người upload, chủ nhiệm vụ, hoặc lãnh đạo phụ trách mới được xóa
     const isUploader = attachment.uploadedById === user.personId;
     const isTaskOwner = attachment.task.ownerId === user.personId;
-    const isLeaderOrAdmin =
-      user.role === "UNIT_LEADER" ||
-      user.role === "DEPARTMENT_LEADER" ||
-      user.role === "SYSTEM_ADMIN";
+    const isLeader =
+      user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER";
 
-    if (!isUploader && !isTaskOwner && !isLeaderOrAdmin) {
+    if (!isUploader && !isTaskOwner && !isLeader) {
       return jsonError("Bạn không có quyền xóa tệp đính kèm này", 403);
     }
 

@@ -6,6 +6,7 @@ import { getAttendanceExcludedPersonIds } from "@/server/attendance-scope";
 import { createNotification } from "@/server/notifications";
 import { todayInVietnam } from "@/server/work-dates";
 import { getSystemConfigBoolean } from "@/server/system-config";
+import { recordAuditEvent } from "@/server/audit";
 
 const SYMBOLS = new Set(["X", "1/2", "P", "KP", "CT", "OFF"]);
 
@@ -111,9 +112,9 @@ export async function GET(req: NextRequest) {
     if (!user) return jsonError("Yêu cầu đăng nhập", 401);
 
     const { searchParams } = new URL(req.url);
-    const now = new Date();
-    const month = Number(searchParams.get("month") || now.getMonth() + 1);
-    const year = Number(searchParams.get("year") || now.getFullYear());
+    const todayVn = todayInVietnam();
+    const month = Number(searchParams.get("month") || todayVn.slice(5, 7));
+    const year = Number(searchParams.get("year") || todayVn.slice(0, 4));
     if (month < 1 || month > 12 || year < 2000 || year > 2100) {
       return jsonError("Tháng/năm không hợp lệ", 400);
     }
@@ -232,6 +233,7 @@ export async function GET(req: NextRequest) {
       null;
 
     const isDuty = (await getDutyUnitId(user.personId)) === resolved.unitId;
+    const isLeader = user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER";
     const locked = await isAttendancePeriodLocked(year, month);
     return NextResponse.json({
       success: true,
@@ -254,8 +256,9 @@ export async function GET(req: NextRequest) {
         startDate: isoDate(leave.startDate),
         endDate: isoDate(leave.endDate),
       })),
-      canEdit: !locked && (user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER" || isDuty),
-      canHandover: !locked,
+      canEdit: !locked && (isLeader || isDuty),
+      canGrade: !locked && isLeader,
+      canHandover: !locked && (isLeader || isDuty),
       isDuty,
     });
   } catch (error: any) {
@@ -291,12 +294,15 @@ export async function POST(req: NextRequest) {
     const unitId = action === "handover" ? sheetUnitId : selectedUnitId;
     const scope = await getUnitScope(unitId);
 
-    // Bàn giao: mọi tài khoản đã đăng nhập đều được gán/đổi.
-    // Sửa ký hiệu chấm công: lãnh đạo/trưởng bộ phận hoặc người đang trực hôm nay.
+    // Sửa ký hiệu chấm công & bàn giao: chỉ lãnh đạo/trưởng bộ phận hoặc người đang trực hôm nay.
+    // Xếp loại A/B/C: chỉ lãnh đạo/trưởng bộ phận (chống cán bộ tự xếp loại / leo thang quyền).
     const isLeader = user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER";
-    const isDuty = (await getDutyUnitId(user.personId)) === unitId;
-    if (action !== "handover" && !isLeader && !isDuty) {
-      return jsonError("Chỉ lãnh đạo/trưởng bộ phận hoặc người đang trực được chấm công", 403);
+    const isDuty = (await getDutyUnitId(user.personId)) === sheetUnitId;
+    if (!isLeader && !isDuty) {
+      return jsonError("Chỉ lãnh đạo/trưởng bộ phận hoặc người đang trực hôm nay được thao tác chấm công", 403);
+    }
+    if (action === "grade" && !isLeader) {
+      return jsonError("Chỉ lãnh đạo hoặc trưởng bộ phận mới được xếp loại chấm công A/B/C", 403);
     }
 
     const sheet = await prisma.attendanceSheet.upsert({
@@ -548,10 +554,20 @@ export async function POST(req: NextRequest) {
 
       const date = new Date(`${dateStr}T00:00:00.000Z`);
       if (Number.isNaN(date.getTime())) return jsonError("Ngày không hợp lệ", 400);
+      if (date.getUTCFullYear() !== year || date.getUTCMonth() + 1 !== month) {
+        return jsonError("Ngày chấm công phải nằm trong tháng/năm đang chọn", 400);
+      }
 
       if (!symbol) {
         await prisma.attendanceEntry.deleteMany({
           where: { sheetId: sheet.id, personId, date },
+        });
+        await recordAuditEvent({
+          actorId: user.id,
+          action: "ATTENDANCE_MARK_CLEAR",
+          resourceType: "AttendanceSheet",
+          resourceId: sheet.id,
+          newData: { personId, date: dateStr, month, year },
         });
         return NextResponse.json({ success: true, deleted: true });
       }
@@ -568,6 +584,13 @@ export async function POST(req: NextRequest) {
           markedById: user.personId,
         },
       });
+      await recordAuditEvent({
+        actorId: user.id,
+        action: "ATTENDANCE_MARK",
+        resourceType: "AttendanceSheet",
+        resourceId: sheet.id,
+        newData: { personId, date: dateStr, symbol, month, year },
+      });
       return NextResponse.json({ success: true, entry: { ...entry, date: isoDate(entry.date) } });
     }
 
@@ -576,6 +599,9 @@ export async function POST(req: NextRequest) {
       const grade = String(body.grade || "");
       if (!personId || !["A", "B", "C", ""].includes(grade)) {
         return jsonError("Xếp loại không hợp lệ", 400);
+      }
+      if (user.role !== "UNIT_LEADER" && personId === user.personId) {
+        return jsonError("Không thể tự xếp loại chấm công cho chính mình", 403);
       }
       const person = await prisma.person.findFirst({
         where: scope.isRoot
@@ -586,6 +612,13 @@ export async function POST(req: NextRequest) {
       if (!person) return jsonError("Cán bộ không thuộc đơn vị chấm công", 403);
       if (!grade) {
         await prisma.attendanceGrade.deleteMany({ where: { sheetId: sheet.id, personId } });
+        await recordAuditEvent({
+          actorId: user.id,
+          action: "ATTENDANCE_GRADE_CLEAR",
+          resourceType: "AttendanceSheet",
+          resourceId: sheet.id,
+          newData: { personId, month, year },
+        });
         return NextResponse.json({ success: true, deleted: true });
       }
       const row = await prisma.attendanceGrade.upsert({
@@ -599,6 +632,13 @@ export async function POST(req: NextRequest) {
           updatedById: user.personId,
         },
       });
+      await recordAuditEvent({
+        actorId: user.id,
+        action: "ATTENDANCE_GRADE",
+        resourceType: "AttendanceSheet",
+        resourceId: sheet.id,
+        newData: { personId, grade, reason: body.reason ? String(body.reason) : null, month, year },
+      });
       return NextResponse.json({ success: true, grade: row });
     }
 
@@ -608,6 +648,15 @@ export async function POST(req: NextRequest) {
       const toPersonId = String(body.toPersonId || "");
       if (!dateStr || !fromPersonId || !toPersonId) {
         return jsonError("Thiếu ngày hoặc người bàn giao/nhận bàn giao", 400);
+      }
+      if (!isLeader) {
+        const todayStr = todayInVietnam();
+        if (dateStr !== todayStr) {
+          return jsonError("Người đang trực chỉ được bàn giao ca cho ngày hôm nay", 403);
+        }
+        if (fromPersonId !== user.personId) {
+          return jsonError("Người đang trực chỉ được bàn giao từ chính mình sang người kế tiếp", 403);
+        }
       }
       const date = new Date(`${dateStr}T00:00:00.000Z`);
       if (Number.isNaN(date.getTime())) return jsonError("Ngày không hợp lệ", 400);
@@ -638,6 +687,13 @@ export async function POST(req: NextRequest) {
           note: body.note ? String(body.note) : null,
           createdById: user.personId,
         },
+      });
+      await recordAuditEvent({
+        actorId: user.id,
+        action: "ATTENDANCE_HANDOVER",
+        resourceType: "AttendanceHandover",
+        resourceId: row.id,
+        newData: { unitId, date: dateStr, fromPersonId, toPersonId, note: body.note ? String(body.note) : null },
       });
 
       if (toPersonId !== user.personId) {
