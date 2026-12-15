@@ -1,5 +1,8 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { assertSafeDatabaseTarget } from "./lib/prod-guard";
+
+assertSafeDatabaseTarget("scripts/seed-rich-uat-data.ts");
 
 const prisma = new PrismaClient({
   datasources: {

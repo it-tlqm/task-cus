@@ -15,6 +15,11 @@
  *   Thực thi: npx tsx scripts/reset-business-data.ts --apply
  */
 import { PrismaClient } from "@prisma/client";
+import { assertSafeDatabaseTarget } from "./lib/prod-guard";
+
+if (process.argv.includes("--apply")) {
+  assertSafeDatabaseTarget("scripts/reset-business-data.ts");
+}
 
 const prisma = new PrismaClient({
   datasources: { db: { url: process.env.DIRECT_URL || process.env.DATABASE_URL } },

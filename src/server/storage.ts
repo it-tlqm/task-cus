@@ -73,26 +73,34 @@ function getSupabaseServerKey(): string {
   ).trim();
 }
 
-/** URL gốc của project Supabase (có fallback mặc định — dùng chung mọi nơi). */
+/** URL gốc của project Supabase (bắt buộc cấu hình qua NEXT_PUBLIC_SUPABASE_URL, không hardcode Production). */
 export function getSupabaseBaseUrl(): string {
-  return (
-    process.env.NEXT_PUBLIC_SUPABASE_URL || "https://ekswvjbpqblssxcdwagi.supabase.co"
-  ).replace(/\/$/, "");
+  return (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim().replace(/\/$/, "");
+}
+
+function encodeStoragePath(key: string): string {
+  return key
+    .split("/")
+    .filter((seg) => seg.length > 0)
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
 }
 
 function buildStorageKey(
   originalName: string,
   subfolder: string
 ): { storageKey: string; ext: string } {
-  const ext = originalName.includes(".") ? originalName.split(".").pop() || "bin" : "bin";
+  const rawExt = originalName.includes(".") ? originalName.split(".").pop() || "bin" : "bin";
+  const safeExt = rawExt.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12) || "bin";
   const cleanBase = originalName
     .replace(/\.[^/.]+$/, "")
     .replace(/[^a-zA-Z0-9_\u00C0-\u024F\u1E00-\u1EFF-]/g, "_")
     .slice(0, 50);
+  const safeSubfolder = subfolder.replace(/[^a-zA-Z0-9/_-]/g, "_").replace(/^\/+|\/+$/g, "") || "tasks";
   const uniqueSuffix = `${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
   return {
-    storageKey: `${subfolder}/${cleanBase || "tep"}-${uniqueSuffix}.${ext.toLowerCase()}`,
-    ext: ext.toLowerCase(),
+    storageKey: `${safeSubfolder}/${cleanBase || "tep"}-${uniqueSuffix}.${safeExt}`,
+    ext: safeExt,
   };
 }
 
@@ -113,6 +121,9 @@ class SupabaseStorageProvider implements IStorageProvider {
     this.forEvidence = !!options.forEvidence;
     this.privateMode = isPrivateStorageMode();
     this.serverKey = getSupabaseServerKey();
+    if (!this.baseUrl) {
+      throw (this.forEvidence ? new EvidenceStorageConfigError("Chưa cấu hình NEXT_PUBLIC_SUPABASE_URL trên máy chủ.") : new StorageConfigError("Chưa cấu hình NEXT_PUBLIC_SUPABASE_URL trên máy chủ."));
+    }
     const serverKey = this.serverKey;
     if (this.forEvidence && !serverKey) {
       // Không bao giờ fallback sang publishable key cho minh chứng:
@@ -121,12 +132,19 @@ class SupabaseStorageProvider implements IStorageProvider {
         "Chưa cấu hình SUPABASE_SERVICE_ROLE_KEY (hoặc SUPABASE_SECRET_KEY) trên máy chủ — không thể dùng kho minh chứng riêng tư"
       );
     }
+    if ((this.privateMode || process.env.NODE_ENV === "production") && !serverKey) {
+      throw new StorageConfigError(
+        "Chưa cấu hình SUPABASE_SERVICE_ROLE_KEY (hoặc SUPABASE_SECRET_KEY) trên máy chủ — từ chối dùng khóa công khai."
+      );
+    }
     this.apiKey = this.forEvidence
       ? serverKey
       : serverKey ||
-        process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-        "sb_publishable_bAl9A-fstt1SijvD8HrVmg_fEiY_4mf";
+        (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "").trim() ||
+        (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "").trim();
+    if (!this.apiKey) {
+      throw new StorageConfigError("Chưa cấu hình khóa truy cập Supabase Storage trên máy chủ.");
+    }
     this.bucket = bucket || process.env.SUPABASE_STORAGE_BUCKET || "task-attachments";
   }
 
@@ -188,27 +206,17 @@ class SupabaseStorageProvider implements IStorageProvider {
       );
     }
 
-    let info = await this.bucketInfo(this.bucket);
-    // Tên bucket trong cấu hình có thể lệch với project (biến môi trường đặt sai tên):
-    // dò lại bằng endpoint list trước khi kết luận cấu hình sai.
+    const info = await this.bucketInfo(this.bucket);
     if (!info.ok) {
-      for (const cand of ["task-attachments", "work-evidence"]) {
-        if (cand === this.bucket) continue;
-        if (await this.bucketExists(cand)) {
-          console.warn(
-            `[Storage] Bucket "${this.bucket}" không truy cập được (HTTP ${info.status}) — dùng "${cand}".`
-          );
-          this.bucket = cand;
-          info = await this.bucketInfo(cand);
-          break;
-        }
+      // Khóa sb_secret_* mới có thể không đọc được metadata bucket; chỉ chấp nhận khi bucket thực sự truy cập được.
+      const accessible = await this.bucketExists(this.bucket);
+      if (!accessible) {
+        throw new StorageConfigError(
+          `Không thể truy cập bucket "${this.bucket}" (HTTP ${info.status}). Kiểm tra lại cấu hình Supabase Storage.`
+        );
       }
-    }
-
-    if (!info.ok) {
-      // KHÔNG chặn dịch vụ: khoá server vẫn dùng được cho upload/download; chỉ ghi cảnh báo.
       console.warn(
-        `[Storage] Không xác minh được trạng thái bucket "${this.bucket}" (HTTP ${info.status}) — tiếp tục dùng khoá server.`
+        `[Storage] Không đọc được metadata bucket "${this.bucket}" (HTTP ${info.status}) nhưng bucket tồn tại — tiếp tục dùng khóa server.`
       );
       this.bucketVerified = true;
       return;
@@ -230,7 +238,7 @@ class SupabaseStorageProvider implements IStorageProvider {
     await this.assertReady();
     const { storageKey } = buildStorageKey(originalName, subfolder);
 
-    const endpoint = `${this.baseUrl}/storage/v1/object/${this.bucket}/${storageKey}`;
+    const endpoint = `${this.baseUrl}/storage/v1/object/${encodeURIComponent(this.bucket)}/${encodeStoragePath(storageKey)}`;
 
     const response = await fetch(endpoint, {
       method: "POST",
@@ -262,7 +270,7 @@ class SupabaseStorageProvider implements IStorageProvider {
 
   async delete(key: string): Promise<boolean> {
     try {
-      const endpoint = `${this.baseUrl}/storage/v1/object/${this.bucket}/${key}`;
+      const endpoint = `${this.baseUrl}/storage/v1/object/${encodeURIComponent(this.bucket)}/${encodeStoragePath(key)}`;
       const response = await fetch(endpoint, {
         method: "DELETE",
         headers: {
@@ -285,7 +293,7 @@ class SupabaseStorageProvider implements IStorageProvider {
       throw err;
     }
     try {
-      const endpoint = `${this.baseUrl}/storage/v1/object/${this.bucket}/${key}`;
+      const endpoint = `${this.baseUrl}/storage/v1/object/${encodeURIComponent(this.bucket)}/${encodeStoragePath(key)}`;
       const response = await fetch(endpoint, {
         headers: {
           apikey: this.apiKey,
