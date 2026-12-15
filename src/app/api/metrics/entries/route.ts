@@ -7,6 +7,7 @@ import { recordAuditEvent } from "@/server/audit";
 import { entryPeriodBounds, metricEntryPeriod, parseEntryPeriod } from "@/lib/metric-entry-period";
 import { metricInputMode } from "@/lib/metric-input-mode";
 import {
+  batchPeriodOpeningBalances,
   cumulativePeriodValue,
   normalizeEntryValue,
   periodOpeningBalance,
@@ -82,16 +83,18 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // ---- Danh sách nhập liệu theo ngày hoặc theo kỳ ----
+    // ---- Danh sách nhập liệu theo ngày hoặc theo kỳ (hoặc toàn bộ 5 kỳ trong 1 request qua allPeriods=1) ----
     const dateStr = searchParams.get("date") || dateOnlyToStr(today);
     const date = dateOnlyFromStr(dateStr);
     if (!date) return jsonError("Ngày không hợp lệ (định dạng YYYY-MM-DD)", 400);
-    const entryPeriodParam = searchParams.get("entryPeriod");
+    const allPeriods = searchParams.get("allPeriods") === "1";
+    const entryPeriodParam = allPeriods ? null : searchParams.get("entryPeriod");
     const entryPeriod = entryPeriodParam ? parseEntryPeriod(entryPeriodParam) : null;
     if (entryPeriodParam && !entryPeriod) {
       return jsonError("Kỳ nhập không hợp lệ (DAY/WEEK/MONTH/QUARTER/YEAR)", 400);
     }
-    const period = entryPeriod ? entryPeriodBounds(entryPeriod, dateOnlyToStr(date)) : null;
+    const selectedDateStr = dateOnlyToStr(date);
+    const period = entryPeriod ? entryPeriodBounds(entryPeriod, selectedDateStr) : null;
     const entryDate = period ? dateOnlyFromStr(period.end) : date;
     if (!entryDate) return jsonError("Ngày kết thúc kỳ không hợp lệ", 400);
     const periodStart = period ? dateOnlyFromStr(period.start) : null;
@@ -122,12 +125,57 @@ export async function GET(req: NextRequest) {
       note: string | null;
       enteredById: string;
     }
-    const loadedMetrics = entryPeriod
-      ? metrics.filter((m) => metricEntryPeriod(m) === entryPeriod)
-      : metrics;
-    const entries: LineRow[] = loadedMetrics.length
+
+    // Lọc quyền NGAY TRƯỚC khi truy vấn DB để không kéo dữ liệu cho chỉ tiêu người dùng không được phân công.
+    const permByMetricId = new Map<string, ReturnType<typeof permForMetric>>();
+    const loadedMetrics = metrics.filter((m) => {
+      if (entryPeriod && metricEntryPeriod(m) !== entryPeriod) return false;
+      const p = permForMetric(perms, m);
+      if (!perms.all && !p.canEnter && !p.canConfirm) return false;
+      permByMetricId.set(m.id, p);
+      return true;
+    });
+
+    // Tính ranh giới kỳ riêng cho từng chỉ tiêu khi allPeriods=1, hoặc dùng chung kỳ đã chọn.
+    const periodByMetricId = new Map<
+      string,
+      {
+        period: ReturnType<typeof entryPeriodBounds> | null;
+        startDate: Date;
+        endDate: Date;
+      }
+    >();
+    const periodBoundsCache = new Map<string, ReturnType<typeof entryPeriodBounds>>();
+    const uniqueEntryDates = new Map<number, Date>();
+    for (const m of loadedMetrics) {
+      if (allPeriods) {
+        const ep = metricEntryPeriod(m);
+        let b = periodBoundsCache.get(ep);
+        if (!b) {
+          b = entryPeriodBounds(ep, selectedDateStr);
+          periodBoundsCache.set(ep, b);
+        }
+        const s = dateOnlyFromStr(b.start) || date;
+        const e = dateOnlyFromStr(b.end) || date;
+        periodByMetricId.set(m.id, { period: b, startDate: s, endDate: e });
+        uniqueEntryDates.set(e.getTime(), e);
+      } else {
+        const s = periodStart || entryDate;
+        const e = periodEnd || entryDate;
+        periodByMetricId.set(m.id, { period, startDate: s, endDate: e });
+        uniqueEntryDates.set(e.getTime(), e);
+      }
+    }
+
+    const rawEntries: LineRow[] = loadedMetrics.length
       ? await prisma.metricDailyEntry.findMany({
-          where: { entryDate: entryDate, metricId: { in: loadedMetrics.map((m) => m.id) } },
+          where: {
+            entryDate:
+              uniqueEntryDates.size === 1
+                ? Array.from(uniqueEntryDates.values())[0]
+                : { in: Array.from(uniqueEntryDates.values()) },
+            metricId: { in: loadedMetrics.map((m) => m.id) },
+          },
           select: {
             id: true,
             metricId: true,
@@ -141,23 +189,14 @@ export async function GET(req: NextRequest) {
           },
         })
       : [];
+    // Chỉ giữ dòng khớp đúng ngày kết thúc kỳ của từng chỉ tiêu (tránh lẫn ngày khi allPeriods=1).
+    const entries = rawEntries.filter((e) => {
+      const expectedEnd = periodByMetricId.get(e.metricId)?.endDate;
+      return expectedEnd ? e.entryDate.getTime() === expectedEnd.getTime() : true;
+    });
     const entryKey = (m: string, c: string) => `${m}|${c}`;
     const entryMap = new Map<string, LineRow>();
     for (const e of entries) entryMap.set(entryKey(e.metricId, e.classificationId), e);
-
-    // Chỉ tiêu lũy kế: quy đổi số đã lưu về số phát sinh của kỳ để hiển thị mặc định.
-    const periodValueByEntry = new Map<string, number>();
-    for (const entry of entries) {
-      const metric = loadedMetrics.find((m) => m.id === entry.metricId);
-      if (!metric || metricInputMode(metric) !== "CUMULATIVE") continue;
-      const periodValue = await cumulativePeriodValue(
-        entry.metricId,
-        entry.classificationId,
-        entry.entryDate,
-        entry.valueNumeric
-      );
-      periodValueByEntry.set(entry.id, Number(periodValue));
-    }
 
     // Tên người nhập cho dòng đã có
     const enteredByIds = Array.from(new Set(entries.map((e) => e.enteredById)));
@@ -173,24 +212,36 @@ export async function GET(req: NextRequest) {
       classesByMetric.set(c.metricId, arr);
     }
 
-    // Lũy kế đầu kỳ cho từng chỉ tiêu/phân loại — dùng để quy đổi khi người dùng nhập lũy kế.
-    const periodStartDate = period
-      ? dateOnlyFromStr(period.start)
-      : entryDate;
-    const openingBalanceByKey = new Map<string, number>();
+    // Lũy kế đầu kỳ cho toàn bộ chỉ tiêu FLOW bằng truy vấn batch (thay thế vòng lặp N+1).
     const isDemoUser = (user.personCode || "").toUpperCase().startsWith("DEMO");
-    if (periodStartDate) {
-      for (const m of loadedMetrics) {
-        if (m.valueKind !== "FLOW") continue;
-        const classes = classesByMetric.get(m.id) || [];
-        const lines = classes.length > 0 ? classes : [{ id: "", label: "" }];
-        for (const ln of lines) {
-          // Người thật: chỉ tính mốc REAL để khớp với lúc lưu (bỏ qua DEMO).
-          const base = await periodOpeningBalance(m, ln.id, periodStartDate, {
-            realOnly: !isDemoUser,
-          });
-          openingBalanceByKey.set(entryKey(m.id, ln.id), Number(base));
-        }
+    const openingBalanceByKey = await batchPeriodOpeningBalances(
+      loadedMetrics.map((m) => ({
+        id: m.id,
+        valueKind: m.valueKind,
+        derivation: m.derivation,
+        periodStart: periodByMetricId.get(m.id)?.startDate || entryDate,
+      })),
+      classesByMetric,
+      { realOnly: !isDemoUser }
+    );
+
+    // Chỉ tiêu lũy kế: quy đổi số đã lưu về số phát sinh của kỳ (dùng lại openingBalanceByKey khi đã có).
+    const periodValueByEntry = new Map<string, number>();
+    const loadedMetricById = new Map(loadedMetrics.map((m) => [m.id, m]));
+    for (const entry of entries) {
+      const metric = loadedMetricById.get(entry.metricId);
+      if (!metric || metricInputMode(metric) !== "CUMULATIVE") continue;
+      const openBase = openingBalanceByKey.get(entryKey(entry.metricId, entry.classificationId));
+      if (openBase !== undefined) {
+        periodValueByEntry.set(entry.id, Number(entry.valueNumeric) - openBase);
+      } else {
+        const periodValue = await cumulativePeriodValue(
+          entry.metricId,
+          entry.classificationId,
+          entry.entryDate,
+          entry.valueNumeric
+        );
+        periodValueByEntry.set(entry.id, Number(periodValue));
       }
     }
 
@@ -202,15 +253,16 @@ export async function GET(req: NextRequest) {
       const gMetrics = loadedMetrics.filter((m) => m.groupId === g.id);
       const rows = [];
       for (const m of gMetrics) {
-        const p = permForMetric(perms, m);
+        const p = permByMetricId.get(m.id) || permForMetric(perms, m);
         if (!perms.all && !p.canEnter && !p.canConfirm) continue;
 
         const classes = classesByMetric.get(m.id) || [];
         const lines = classes.length > 0 ? classes.map((c) => ({ classificationId: c.id, label: c.label })) : [{ classificationId: "", label: "" }];
+        const mp = periodByMetricId.get(m.id);
         const dateAllowed =
-          period && periodStart && periodEnd
-            ? isEntryPeriodAllowed(periodStart, periodEnd, today, p.backdateDays, perms, m)
-            : isEntryDateAllowed(entryDate, today, p.backdateDays, perms, m);
+          mp?.period
+            ? isEntryPeriodAllowed(mp.startDate, mp.endDate, today, p.backdateDays, perms, m)
+            : isEntryDateAllowed(mp?.endDate || entryDate, today, p.backdateDays, perms, m);
 
         const values = lines.map((ln) => {
           const e = entryMap.get(entryKey(m.id, ln.classificationId)) || null;
@@ -265,6 +317,7 @@ export async function GET(req: NextRequest) {
           canConfirm: p.canConfirm || perms.all,
           backdateDays: perms.all ? -1 : p.backdateDays,
           entryPeriod: metricEntryPeriod(m),
+          period: allPeriods ? periodByMetricId.get(m.id)?.period || null : undefined,
           inputMode: metricInputMode(m),
           editBlockedReason: dateAllowed.ok ? null : dateAllowed.reason || null,
           values,
@@ -275,15 +328,17 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const selectedDateStr = dateOnlyToStr(date);
     return NextResponse.json({
       success: true,
-      date: dateOnlyToStr(entryDate),
+      date: allPeriods ? selectedDateStr : dateOnlyToStr(entryDate),
       selectedDate: selectedDateStr,
       today: isoToday,
-      isToday: period
-        ? period.start <= isoToday && isoToday <= period.end
-        : selectedDateStr === isoToday,
+      isToday: allPeriods
+        ? selectedDateStr === isoToday ||
+          Array.from(periodBoundsCache.values()).some((b) => b.start <= isoToday && isoToday <= b.end)
+        : period
+          ? period.start <= isoToday && isoToday <= period.end
+          : selectedDateStr === isoToday,
       entryPeriod: entryPeriod || null,
       period,
       anyEditable,

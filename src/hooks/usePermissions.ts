@@ -27,12 +27,23 @@ const SYSTEM_ADMIN_TECH = [
 ];
 
 let cachedUser: ClientSessionUser | null | undefined;
+let cachedAt = 0;
 let inflight: Promise<ClientSessionUser | null> | null = null;
+let revalidateInflight: Promise<ClientSessionUser | null> | null = null;
+const REVALIDATE_COOLDOWN_MS = 15_000;
+
+function sessionSignature(u: ClientSessionUser | null | undefined): string {
+  if (!u) return "__null__";
+  const perms = Array.isArray(u.permissions) ? [...u.permissions].sort().join(",") : "";
+  return `${u.id}::${u.role}::${u.unitId || ""}::${perms}`;
+}
 
 /** Xóa cache quyền client — BẮT BUỘC gọi sau đăng nhập/đăng xuất/đổi tài khoản cùng tab. */
 export function clearPermissionsCache() {
   cachedUser = undefined;
+  cachedAt = 0;
   inflight = null;
+  revalidateInflight = null;
 }
 
 /** Nạp lại quyền từ server, bỏ qua cache (dùng sau khi đổi vai trò mà không reload). */
@@ -41,32 +52,48 @@ export function refreshPermissions(): Promise<ClientSessionUser | null> {
   return loadMe();
 }
 
-/** Tái xác thực nền khi mount: giữ paint nhanh từ cache rồi cập nhật nếu token đã đổi acc. */
+/** Tái xác thực nền có gom request + cooldown 15s (chống bão /api/auth/me khi chuyển trang). */
 function revalidateInBackground(onUpdate: (u: ClientSessionUser | null) => void) {
-  fetch("/api/auth/me")
-    .then((res) => (res.ok ? res.json() : null))
-    .then((json) => {
-      const fresh: ClientSessionUser | null = json?.user || null;
-      const prevKey = cachedUser ? `${cachedUser.id}::${cachedUser.role}` : "__null__";
-      const freshKey = fresh ? `${fresh.id}::${fresh.role}` : "__null__";
-      cachedUser = fresh;
-      if (prevKey !== freshKey) onUpdate(fresh);
-    })
-    .catch(() => {});
+  if (Date.now() - cachedAt < REVALIDATE_COOLDOWN_MS) return;
+  if (!revalidateInflight) {
+    const prevSig = sessionSignature(cachedUser);
+    revalidateInflight = fetch("/api/auth/me", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        const fresh: ClientSessionUser | null = json?.user || null;
+        cachedUser = fresh;
+        cachedAt = Date.now();
+        if (prevSig !== sessionSignature(fresh)) {
+          onUpdate(fresh);
+        }
+        return fresh;
+      })
+      .catch(() => cachedUser ?? null)
+      .finally(() => {
+        revalidateInflight = null;
+      });
+  } else {
+    const prevSig = sessionSignature(cachedUser);
+    revalidateInflight.then((fresh) => {
+      if (prevSig !== sessionSignature(fresh)) onUpdate(fresh);
+    });
+  }
 }
 
 function loadMe(): Promise<ClientSessionUser | null> {
   if (cachedUser !== undefined) return Promise.resolve(cachedUser);
   if (!inflight) {
-    const p: Promise<ClientSessionUser | null> = fetch("/api/auth/me")
+    const p: Promise<ClientSessionUser | null> = fetch("/api/auth/me", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
         const u: ClientSessionUser | null = json?.user || null;
         cachedUser = u;
+        cachedAt = Date.now();
         return u;
       })
       .catch(() => {
         cachedUser = null;
+        cachedAt = Date.now();
         const n: ClientSessionUser | null = null;
         return n;
       });

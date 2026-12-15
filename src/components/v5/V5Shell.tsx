@@ -20,6 +20,7 @@ import {
   FileCog,
   FileText,
   FolderKanban,
+  KeyRound,
   LayoutDashboard,
   LifeBuoy,
   ListChecks,
@@ -35,9 +36,11 @@ import {
   UserCheck,
   X,
 } from "lucide-react";
-import { canDo, usePermissions, type ClientSessionUser } from "@/hooks/usePermissions";
+import { canDo, clearPermissionsCache, usePermissions, type ClientSessionUser } from "@/hooks/usePermissions";
 import NotificationQuickView from "@/components/notifications/NotificationQuickView";
 import CommandPalette from "@/components/layout/CommandPalette";
+import { ChangePasswordModal } from "@/components/ui/ChangePasswordModal";
+import { FeedbackButton } from "@/components/ui/FeedbackButton";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/v5/ui/button";
 
@@ -214,7 +217,13 @@ function BrandBlock() {
   );
 }
 
-function UserCard({ user }: { user: ReturnType<typeof usePermissions>["user"] }) {
+function UserCard({
+  user,
+  onOpenPassword,
+}: {
+  user: ReturnType<typeof usePermissions>["user"];
+  onOpenPassword: () => void;
+}) {
   return (
     <div className="border-t border-v5-line p-3">
       <Link
@@ -233,12 +242,22 @@ function UserCard({ user }: { user: ReturnType<typeof usePermissions>["user"] })
         </div>
         <button
           type="button"
+          aria-label="Đổi mật khẩu"
+          title="Đổi mật khẩu"
+          onClick={onOpenPassword}
+          className="rounded p-1 text-v5-muted hover:bg-v5-bg hover:text-v5-accent"
+        >
+          <KeyRound className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
           aria-label="Đăng xuất"
           title="Đăng xuất"
           onClick={async () => {
             try {
               await fetch("/api/auth/logout", { method: "POST" });
             } finally {
+              clearPermissionsCache();
               window.location.href = "/login";
             }
           }}
@@ -253,18 +272,26 @@ function UserCard({ user }: { user: ReturnType<typeof usePermissions>["user"] })
 
 export function V5Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { user } = usePermissions();
+  const { user, showAdminMenu } = usePermissions();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [today, setToday] = useState("");
   const pageTitle = PAGE_TITLES.find(([prefix]) => pathname === prefix || pathname.startsWith(`${prefix}/`))?.[1] || "Không gian điều hành";
-  const today = new Intl.DateTimeFormat("vi-VN", {
-    weekday: "long",
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(new Date());
+
+  useEffect(() => {
+    setToday(
+      new Intl.DateTimeFormat("vi-VN", {
+        weekday: "long",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        timeZone: "Asia/Ho_Chi_Minh",
+      }).format(new Date())
+    );
+  }, []);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -300,7 +327,7 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col border-r border-v5-line bg-v5-surface lg:flex">
         <BrandBlock />
         <SidebarNav pathname={pathname} user={user} />
-        <UserCard user={user} />
+        <UserCard user={user} onOpenPassword={() => setChangePasswordOpen(true)} />
       </aside>
 
       {mobileOpen && (
@@ -328,7 +355,13 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
               onNavigate={() => setMobileOpen(false)}
               user={user}
             />
-            <UserCard user={user} />
+            <UserCard
+              user={user}
+              onOpenPassword={() => {
+                setMobileOpen(false);
+                setChangePasswordOpen(true);
+              }}
+            />
           </aside>
         </div>
       )}
@@ -390,19 +423,27 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
                   </span>
                 )}
               </Button>
-              <Button variant="ghost" size="icon" aria-label="Cấu hình" asChild>
-                <Link href="/admin">
-                  <Settings2 className="h-4 w-4" />
-                </Link>
-              </Button>
+              {showAdminMenu && (
+                <Button variant="ghost" size="icon" aria-label="Cấu hình" asChild>
+                  <Link href="/admin">
+                    <Settings2 className="h-4 w-4" />
+                  </Link>
+                </Button>
+              )}
               <Button variant="ghost" size="icon" aria-label="Trợ giúp" asChild>
                 <Link href="/huong-dan">
                   <CircleHelp className="h-4 w-4" />
                 </Link>
               </Button>
-              <div className="ml-1 grid h-7 w-7 place-items-center rounded-full bg-v5-accent text-[10px] font-bold text-white">
+              <button
+                type="button"
+                onClick={() => setChangePasswordOpen(true)}
+                title={`${user?.fullName || "Tài khoản"} — Bấm để đổi mật khẩu`}
+                aria-label="Đổi mật khẩu tài khoản"
+                className="ml-1 grid h-7 w-7 place-items-center rounded-full bg-v5-accent text-[10px] font-bold text-white transition-opacity hover:opacity-90"
+              >
                 {(user?.fullName || "HQ").slice(0, 2).toUpperCase()}
-              </div>
+              </button>
             </div>
           </div>
         </header>
@@ -417,6 +458,8 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
 
       <NotificationQuickView open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
       <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
+      <ChangePasswordModal isOpen={changePasswordOpen} onClose={() => setChangePasswordOpen(false)} />
+      <FeedbackButton />
     </div>
   );
 }

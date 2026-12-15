@@ -494,15 +494,34 @@ export default function MonthlyResultsPage() {
             Tự động tổng hợp từ việc được giao, việc tự tạo và đầu việc kế hoạch trong tháng · việc không gắn QĐ1277 vẫn ghi nhận, không tính điểm.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={openAdd}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={openAdd}
+            disabled={isAllPersons}
+            title={isAllPersons ? "Chọn 1 cán bộ cụ thể để bổ sung KQ ngoài hệ thống" : undefined}
+          >
             <Plus className="h-3.5 w-3.5" /> Bổ sung KQ ngoài hệ thống
           </Button>
-          <Button data-tour="export-btns" variant="outline" size="sm" onClick={handleExport} disabled={exporting}>
+          <Button
+            data-tour="export-btns"
+            variant="outline"
+            size="sm"
+            onClick={handleExport}
+            disabled={exporting || isAllPersons}
+            title={isAllPersons ? "Chọn 1 cán bộ cụ thể để xuất Bảng 1 + 01A" : undefined}
+          >
             <FileDown className="h-3.5 w-3.5" />
             {exporting ? "Đang xuất..." : "Xuất Bảng 1 + 01A"}
           </Button>
-          <Button variant="outline" size="sm" onClick={handleExport02C} disabled={exporting}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExport02C}
+            disabled={exporting || isAllPersons}
+            title={isAllPersons ? "Chọn 1 cán bộ cụ thể để xuất KH tháng 02C" : undefined}
+          >
             <FileDown className="h-3.5 w-3.5" />
             {exporting ? "Đang xuất..." : "Xuất KH tháng 02C"}
           </Button>

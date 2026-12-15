@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "@/components/ui/Toast";
+import { usePermissions } from "@/hooks/usePermissions";
 import FormattedNumberInput from "@/components/ui/FormattedNumberInput";
 import { baseToInput, fmtDate } from "@/lib/metric-format";
 import { getVnDateParts } from "@/lib/period-helper";
@@ -153,14 +154,17 @@ const HISTORY_ACTION_LABELS: Record<string, string> = {
 const INPUT_MODE_STORAGE_KEY = "giao-ban:input-mode";
 
 export default function V5EntryPage() {
+  const { user } = usePermissions();
+  const modeStorageKey = user?.id ? `${INPUT_MODE_STORAGE_KEY}:${user.id}` : INPUT_MODE_STORAGE_KEY;
   const [date, setDate] = useState(todayVnStr());
   const [data, setData] = useState<EntryData | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [initial, setInitial] = useState<Record<string, string>>({});
   const [modes, setModes] = useState<Record<string, "INCREMENTAL" | "CUMULATIVE">>({});
   const [initialModes, setInitialModes] = useState<Record<string, "INCREMENTAL" | "CUMULATIVE">>({});
-  const [globalMode, setGlobalMode] = useState<"INCREMENTAL" | "CUMULATIVE">("CUMULATIVE");
-  const globalModeRef = useRef<"INCREMENTAL" | "CUMULATIVE">("CUMULATIVE");
+  // Mặc định Phát sinh cho người mới (khớp thói quen nhập liệu ngày/tuần); vẫn ghi nhớ lựa chọn theo từng tài khoản.
+  const [globalMode, setGlobalMode] = useState<"INCREMENTAL" | "CUMULATIVE">("INCREMENTAL");
+  const globalModeRef = useRef<"INCREMENTAL" | "CUMULATIVE">("INCREMENTAL");
   const [cumulativePrompt, setCumulativePrompt] = useState<{
     period: EntryPeriod;
     entries: Array<{
@@ -198,41 +202,12 @@ export default function V5EntryPage() {
     setLoading(true);
     setSaveError(null);
     try {
-      const responses = await Promise.all(
-        ENTRY_PERIODS.map(async (period) => {
-          const res = await fetch(`/api/metrics/entries?date=${day}&entryPeriod=${period}`, {
-            cache: "no-store",
-          });
-          const json = await res.json().catch(() => ({}));
-          if (!res.ok || !json.success) throw new Error(json.error || "Không tải được số liệu");
-          return json as EntryData;
-        })
-      );
-
-      const groupMap = new Map<string, EntryGroup>();
-      for (const response of responses) {
-        for (const group of response.groups || []) {
-          let target = groupMap.get(group.id);
-          if (!target) {
-            target = { id: group.id, code: group.code, name: group.name, metrics: [] };
-            groupMap.set(group.id, target);
-          }
-          for (const metric of group.metrics) {
-            target.metrics.push({ ...metric, period: response.period });
-          }
-        }
-      }
-
-      const merged: EntryData = {
-        date: day,
-        selectedDate: day,
-        today: responses[0]?.today || todayVnStr(),
-        isToday: responses.some((response) => response.isToday),
-        entryPeriod: null,
-        period: null,
-        anyEditable: responses.some((response) => response.anyEditable),
-        groups: Array.from(groupMap.values()),
-      };
+      const res = await fetch(`/api/metrics/entries?date=${day}&allPeriods=1`, {
+        cache: "no-store",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) throw new Error(json.error || "Không tải được số liệu");
+      const merged = json as EntryData;
       setData(merged);
 
       const next: Record<string, string> = {};
@@ -277,11 +252,12 @@ export default function V5EntryPage() {
     }
   }, []);
 
-  // Ghi nhớ kiểu nhập người dùng đã chọn giữa các phiên.
-  // Mặc định vẫn là Lũy kế cho người mới; ai đã chuyển sang Phát sinh thì giữ nguyên.
+  // Ghi nhớ kiểu nhập theo từng tài khoản (tránh máy tính dùng chung ghi đè lựa chọn của cán bộ khác).
   useEffect(() => {
     try {
-      const saved = window.localStorage.getItem(INPUT_MODE_STORAGE_KEY);
+      const saved =
+        window.localStorage.getItem(modeStorageKey) ||
+        (user?.id ? null : window.localStorage.getItem(INPUT_MODE_STORAGE_KEY));
       if (saved === "INCREMENTAL" || saved === "CUMULATIVE") {
         globalModeRef.current = saved;
         setGlobalMode(saved);
@@ -289,7 +265,7 @@ export default function V5EntryPage() {
     } catch {
       // Trình duyệt chặn localStorage — giữ mặc định.
     }
-  }, []);
+  }, [modeStorageKey, user?.id]);
 
   useEffect(() => {
     load(date);
@@ -364,39 +340,53 @@ export default function V5EntryPage() {
     globalModeRef.current = mode;
     setGlobalMode(mode);
     try {
-      window.localStorage.setItem(INPUT_MODE_STORAGE_KEY, mode);
+      window.localStorage.setItem(modeStorageKey, mode);
     } catch {
       // ignore
     }
-    // Đổi kiểu nhập chỉ là đổi cách hiển thị cùng một số liệu.
-    // Cập nhật cả values và initial để không sinh ra "thay đổi chưa lưu" giả.
+    // Đổi kiểu nhập KHÔNG làm mất số cán bộ đang gõ dở:
+    // - Ô chưa sửa: tự quy đổi hiển thị theo kiểu mới và đồng bộ initial (không tạo "chưa lưu" giả).
+    // - Ô đang gõ dở: giữ nguyên số đã gõ, chỉ đổi cách hiểu (Phát sinh / Lũy kế) khi bấm Lưu.
     const nextValues: Record<string, string> = {};
+    const nextInitial: Record<string, string> = {};
     const nextModes: Record<string, "INCREMENTAL" | "CUMULATIVE"> = {};
+    const nextInitialModes: Record<string, "INCREMENTAL" | "CUMULATIVE"> = {};
     for (const { metric, value } of allValues) {
       const key = `${metric.id}|${value.classificationId}`;
       if (!modeEligibleKeys.has(key)) continue;
+      const curVal = (values[key] || "").trim();
+      const initVal = (initial[key] || "").trim();
+      const isDirtyValue = curVal !== initVal;
       const storageMode = metric.inputMode === "CUMULATIVE" ? "CUMULATIVE" : "INCREMENTAL";
-      if (mode === "INCREMENTAL") {
-        nextValues[key] = baseToInput(
-          storageMode === "CUMULATIVE" ? value.enteredValueBase ?? value.valueBase : value.valueBase,
-          metric
-        );
-      } else {
-        nextValues[key] = baseToInput(
-          storageMode === "CUMULATIVE"
-            ? value.valueBase
-            : value.valueBase != null
-              ? (value.openingBalanceBase ?? 0) + value.valueBase
-              : null,
-          metric
-        );
-      }
+      const derivedDisplay =
+        mode === "INCREMENTAL"
+          ? baseToInput(
+              storageMode === "CUMULATIVE" ? value.enteredValueBase ?? value.valueBase : value.valueBase,
+              metric
+            )
+          : baseToInput(
+              storageMode === "CUMULATIVE"
+                ? value.valueBase
+                : value.valueBase != null
+                  ? (value.openingBalanceBase ?? 0) + value.valueBase
+                  : null,
+              metric
+            );
       nextModes[key] = mode;
+      if (isDirtyValue) {
+        nextValues[key] = values[key] || "";
+        nextInitial[key] = derivedDisplay;
+        nextInitialModes[key] = initialModes[key] || mode;
+      } else {
+        nextValues[key] = derivedDisplay;
+        nextInitial[key] = derivedDisplay;
+        nextInitialModes[key] = mode;
+      }
     }
     setModes((prev) => ({ ...prev, ...nextModes }));
-    setInitialModes((prev) => ({ ...prev, ...nextModes }));
+    setInitialModes((prev) => ({ ...prev, ...nextInitialModes }));
     setValues((prev) => ({ ...prev, ...nextValues }));
-    setInitial((prev) => ({ ...prev, ...nextValues }));
+    setInitial((prev) => ({ ...prev, ...nextInitial }));
   };
 
   const guardUnsaved = useCallback(() => {
@@ -499,28 +489,23 @@ export default function V5EntryPage() {
         }
         saved += Number(json.saved || 0);
         promoted += Number(json.promotedToReal || 0);
-      }
-      // Đánh dấu ngay các ô vừa lưu là "đã lưu" để không hiện hộp thoại
-      // "còn thay đổi chưa lưu" trong lúc chờ tải lại dữ liệu.
-      setInitial((prev) => {
-        const next = { ...prev };
-        for (const list of byPeriod.values()) {
-          for (const entry of list) {
+        // Cập nhật ngay trạng thái đã lưu cho kỳ vừa thành công (tránh lệch nếu kỳ sau gặp popup).
+        setInitial((prev) => {
+          const next = { ...prev };
+          for (const entry of entries) {
             const key = `${entry.metricId}|${entry.classificationId}`;
             next[key] = values[key] || "";
           }
-        }
-        return next;
-      });
-      setInitialModes((prev) => {
-        const next = { ...prev };
-        for (const list of byPeriod.values()) {
-          for (const entry of list) {
+          return next;
+        });
+        setInitialModes((prev) => {
+          const next = { ...prev };
+          for (const entry of entries) {
             next[`${entry.metricId}|${entry.classificationId}`] = entry.inputMode;
           }
-        }
-        return next;
-      });
+          return next;
+        });
+      }
       toast.success(
         `Đã lưu ${saved} ô · ${fmtDate(date)}` +
           (promoted > 0 ? ` · ${promoted} số DEMO đã chuyển thành số thật` : ""),
@@ -581,6 +566,15 @@ export default function V5EntryPage() {
         }
         return next;
       });
+      // Chuyển luôn chế độ toàn trang sang Phát sinh & lưu bộ nhớ trước khi load()
+      // để tránh load() bật ngược lại Lũy kế ngay sau khi lưu thành công.
+      globalModeRef.current = "INCREMENTAL";
+      setGlobalMode("INCREMENTAL");
+      try {
+        window.localStorage.setItem(modeStorageKey, "INCREMENTAL");
+      } catch {
+        // ignore
+      }
       setCumulativePrompt(null);
       toast.success(
         `Đã lưu ${json.saved || entries.length} ô theo kiểu Phát sinh · ${fmtDate(date)}`,
@@ -675,7 +669,13 @@ export default function V5EntryPage() {
           if (!value.canEdit) continue;
           const key = `${metric.id}|${value.classificationId}`;
           if ((values[key] || "").trim() !== "") continue;
-          updates[key] = "0";
+          const rowMode = modes[key] || globalModeRef.current;
+          if (rowMode === "CUMULATIVE" && value.openingBalanceBase != null) {
+            // Ở chế độ Lũy kế: phát sinh = 0 nghĩa là giữ nguyên mốc lũy kế đầu kỳ.
+            updates[key] = baseToInput(value.openingBalanceBase, metric) || "0";
+          } else {
+            updates[key] = "0";
+          }
         }
       }
     }
@@ -685,7 +685,7 @@ export default function V5EntryPage() {
       return;
     }
     setValues((prev) => ({ ...prev, ...updates }));
-    toast.success(`Đã điền 0 cho ${count} ô trống. Kiểm tra lại rồi bấm Lưu.`);
+    toast.success(`Đã điền không phát sinh cho ${count} ô trống. Kiểm tra lại rồi bấm Lưu.`);
   };
 
   const focusNextInput = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -942,9 +942,7 @@ export default function V5EntryPage() {
             <button
               type="button"
               aria-pressed={globalMode === "INCREMENTAL"}
-              onClick={() => {
-                if (guardUnsaved()) applyGlobalMode("INCREMENTAL");
-              }}
+              onClick={() => applyGlobalMode("INCREMENTAL")}
               className={`rounded px-2 py-1 text-[10px] font-semibold transition-colors ${
                 globalMode === "INCREMENTAL"
                   ? "bg-v5-accent text-white shadow-sm"
@@ -956,9 +954,7 @@ export default function V5EntryPage() {
             <button
               type="button"
               aria-pressed={globalMode === "CUMULATIVE"}
-              onClick={() => {
-                if (guardUnsaved()) applyGlobalMode("CUMULATIVE");
-              }}
+              onClick={() => applyGlobalMode("CUMULATIVE")}
               className={`rounded px-2 py-1 text-[10px] font-semibold transition-colors ${
                 globalMode === "CUMULATIVE"
                   ? "bg-v5-gold text-v5-ink shadow-sm"
