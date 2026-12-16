@@ -211,17 +211,23 @@ export async function POST(req: NextRequest) {
       remember !== false
     );
 
-    // Record login audit event
-    await prisma.auditEvent.create({
-      data: {
-        actorId: account.id,
-        action: "LOGIN",
-        resourceType: "Account",
-        resourceId: account.id,
-        ipAddress: clientIp,
-        newData: { username: account.username, usernameNormalized: account.username.toLowerCase(), role: account.role },
-      },
-    });
+    // Record login timestamp + audit event
+    await Promise.all([
+      prisma.account.update({
+        where: { id: account.id },
+        data: { lastLoginAt: new Date() },
+      }),
+      prisma.auditEvent.create({
+        data: {
+          actorId: account.id,
+          action: "LOGIN",
+          resourceType: "Account",
+          resourceId: account.id,
+          ipAddress: clientIp,
+          newData: { username: account.username, usernameNormalized: account.username.toLowerCase(), role: account.role },
+        },
+      }),
+    ]);
 
     const response = NextResponse.json({
       success: true,

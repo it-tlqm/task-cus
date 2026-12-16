@@ -114,10 +114,7 @@ export function canDo(user: ClientSessionUser | null, permission: string): boole
     return true;
   }
   if (user.role === "SYSTEM_ADMIN") {
-    return (
-      SYSTEM_ADMIN_TECH.includes(permission) ||
-      (Array.isArray(user.permissions) && user.permissions.includes(permission))
-    );
+    return SYSTEM_ADMIN_TECH.includes(permission);
   }
   return Array.isArray(user.permissions) && user.permissions.includes(permission);
 }

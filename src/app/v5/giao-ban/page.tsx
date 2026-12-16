@@ -149,7 +149,11 @@ export default function V5GiaoBanPage() {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-semibold tracking-tight text-v5-ink">Giao ban tuần</h1>
-            <Badge variant="outline">Dữ liệu thật</Badge>
+            {summary?.dataQuality?.demoPresent ? (
+              <Badge variant="warning">Còn dữ liệu mẫu</Badge>
+            ) : (
+              <Badge variant="outline">Dữ liệu thật</Badge>
+            )}
           </div>
           <p className="mt-1 text-sm text-v5-muted">
             {user?.unitName || "Hải quan cửa khẩu Quốc tế Tà Lùng"} · {bounds.displayRange}

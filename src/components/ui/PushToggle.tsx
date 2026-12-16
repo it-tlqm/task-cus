@@ -18,7 +18,7 @@ function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
  * Nút bật/tắt thông báo đẩy về điện thoại (1 máy bấm 1 lần).
  * iOS: chỉ nhận khi đã thêm web vào màn hình chính.
  */
-export function PushToggle() {
+export function PushToggle({ compact = false }: { compact?: boolean } = {}) {
   const [state, setState] = useState<"unknown" | "unsupported" | "off" | "on" | "denied" | "working">("unknown");
   const [isIOS, setIsIOS] = useState(false);
 
@@ -93,18 +93,19 @@ export function PushToggle() {
   };
 
   if (state === "unknown") return null;
+  if (compact && (state === "on" || state === "unsupported")) return null;
   if (state === "unsupported") {
-    return <span className="text-xs text-slate-400">Máy này không hỗ trợ thông báo đẩy</span>;
+    return <span className="text-xs text-v5-muted">Máy này không hỗ trợ thông báo đẩy</span>;
   }
   if (state === "denied") {
-    return <span className="text-xs text-rose-600">Trình duyệt đang chặn thông báo — mở Cài đặt trang để cho phép</span>;
+    return <span className="text-xs text-v5-danger">Trình duyệt đang chặn thông báo — mở Cài đặt trang để cho phép</span>;
   }
   const busy = state === "working";
   return (
     <div className="flex flex-col gap-1">
       {state === "on" ? (
         <button onClick={disable} disabled={busy}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-teal-50 border border-teal-200 text-teal-900 text-xs font-semibold disabled:opacity-50">
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-v5-success-soft border border-v5-success/30 text-v5-success text-xs font-semibold disabled:opacity-50">
           <V5Icon name="notifications_active" className="text-[16px]" />
           <span>Đang nhận tin về máy — bấm để tắt</span>
         </button>
@@ -116,7 +117,7 @@ export function PushToggle() {
         </button>
       )}
       {isIOS && state !== "on" && (
-        <span className="text-[11px] text-slate-500">iPhone: thêm web vào Màn hình chính (Chia sẻ → Thêm vào MH chính) rồi mới nhận được tin.</span>
+        <span className="text-[11px] text-v5-muted">iPhone: thêm web vào Màn hình chính (Chia sẻ → Thêm vào MH chính) rồi mới nhận được tin.</span>
       )}
     </div>
   );

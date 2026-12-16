@@ -238,13 +238,20 @@ async function main() {
   });
 
   // Assign permissions to roles
-  // Quyền nghiệp vụ số liệu chỉ thuộc lãnh đạo/người được cấp; SYSTEM_ADMIN không mặc nhiên có.
-  const metricsBusinessPerms = new Set(["metrics.config", "metrics.entry_all"]);
+  // SYSTEM_ADMIN chỉ giữ đúng 6 quyền kỹ thuật cố định (ADR-011), KHÔNG gán quyền nghiệp vụ.
+  const systemAdminTechPerms = new Set([
+    "org.manage",
+    "catalog.manage",
+    "audit.view",
+    "system.config",
+    "form.manage",
+    "users.manage",
+  ]);
   for (const permCode of Object.keys(createdPerms)) {
     await prisma.rolePermission.create({
       data: { roleId: roleLeader.id, permissionId: createdPerms[permCode] },
     });
-    if (!metricsBusinessPerms.has(permCode)) {
+    if (systemAdminTechPerms.has(permCode)) {
       await prisma.rolePermission.create({
         data: { roleId: roleAdmin.id, permissionId: createdPerms[permCode] },
       });

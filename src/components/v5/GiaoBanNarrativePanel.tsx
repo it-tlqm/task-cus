@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Loader2, MessageSquareText, Settings2 } from "lucide-react";
+import { Loader2, MessageSquareText, Settings2, Sparkles } from "lucide-react";
 import { toast } from "@/components/ui/Toast";
 import { Badge } from "@/components/v5/ui/badge";
 import { Button } from "@/components/v5/ui/button";
@@ -49,6 +49,45 @@ export function GiaoBanNarrativePanel({ periodType, periodKey, periodLabel }: Pr
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [aiAvailable, setAiAvailable] = useState(false);
+  const [aiBusyId, setAiBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch("/api/ai", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (json?.enabled) setAiAvailable(true);
+      })
+      .catch(() => {});
+  }, []);
+
+  async function suggestWithAi(section: NarrativeSection) {
+    if (!section.canEdit || aiBusyId) return;
+    setAiBusyId(section.id);
+    try {
+      const res = await fetch("/api/ai", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ op: "summarize" }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.data?.text) {
+        throw new Error(json?.error || "Không tạo được gợi ý nhận xét");
+      }
+      setDrafts((current) => {
+        const prev = (current[section.id] || "").trim();
+        return {
+          ...current,
+          [section.id]: prev ? `${prev}\n\n${json.data.text}` : json.data.text,
+        };
+      });
+      toast.success("Đã tạo nháp gợi ý — vui lòng rà soát trước khi lưu");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Không tạo được gợi ý nhận xét");
+    } finally {
+      setAiBusyId(null);
+    }
+  }
 
   const filled = useMemo(
     () => sections.filter((section) => (drafts[section.id] ?? "").trim().length > 0).length,
@@ -195,7 +234,22 @@ export function GiaoBanNarrativePanel({ periodType, periodKey, periodLabel }: Pr
                 className="w-full rounded-lg border border-v5-line bg-v5-surface px-2.5 py-2 text-[12px] leading-5 text-v5-ink outline-none transition-colors placeholder:text-v5-muted focus:border-v5-accent disabled:bg-v5-bg disabled:text-v5-muted"
               />
 
-              <div className="flex items-center justify-end">
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {aiAvailable && section.canEdit && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => suggestWithAi(section)}
+                    disabled={Boolean(aiBusyId) || Boolean(savingId)}
+                  >
+                    {aiBusyId === section.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5 text-v5-accent" />
+                    )}
+                    {aiBusyId === section.id ? "Đang gợi ý…" : "Gợi ý nhận xét"}
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   onClick={() => save(section)}

@@ -5,12 +5,16 @@
  */
 const API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
+function resolveAiApiKey(): string {
+  return (process.env.GOOGLE_GENERATIVE_AI_KEY || process.env.GOOGLE_AI_API_KEY || "").trim();
+}
+
 export function aiEnabled(): boolean {
-  return !!process.env.GOOGLE_GENERATIVE_AI_KEY;
+  return !!resolveAiApiKey();
 }
 
 async function callGemini(prompt: string): Promise<string> {
-  const key = process.env.GOOGLE_GENERATIVE_AI_KEY;
+  const key = resolveAiApiKey();
   if (!key) throw new Error("Máy chủ chưa cấu hình AI (thiếu API key)");
   // Model cố định trong code: Flash mới nhất (chất lượng tốt, ~20 lượt/ngày miễn phí),
   // hết lượt (429) → tự lùi Flash Lite (~500 lượt/ngày), người dùng không thấy gián đoạn.

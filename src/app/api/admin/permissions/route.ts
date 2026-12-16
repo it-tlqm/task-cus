@@ -374,7 +374,10 @@ export async function PATCH(req: NextRequest) {
       return jsonError("Thiếu vai trò hoặc danh sách quyền.", 400);
     }
     if (roleCode === "SYSTEM_ADMIN") {
-      return jsonError("Vai trò Quản trị hệ thống luôn có toàn quyền và không sửa được.", 400);
+      return jsonError(
+        "Vai trò Quản trị kỹ thuật chỉ giữ 6 quyền hệ thống cố định và không được gán quyền nghiệp vụ.",
+        400
+      );
     }
 
     const codes = Array.from(

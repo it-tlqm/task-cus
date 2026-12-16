@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -93,7 +94,7 @@ interface KpiResponse {
     completionRate: number | null;
     averageProgress: number | null;
   };
-  departmentBreakdown?: Array<{ id: string; name: string; totalTasks: number }>;
+  departmentBreakdown?: Array<{ id: string; name: string; taskCount?: number; totalTasks?: number }>;
   hotAlerts?: Array<{ id: string; code: string; title: string; severity: string; type: string }>;
   selectedPeriod?: { title?: string };
 }
@@ -106,6 +107,12 @@ interface SummaryResponse {
     year?: { label?: string };
   };
   comparison?: { rows?: ComparisonRow[]; anchors?: Record<string, string | number> };
+  dataQuality?: {
+    demoPresent?: boolean;
+    demoEntries?: number;
+    demoBaselines?: number;
+    demoTargets?: number;
+  };
 }
 
 function statusLabel(status?: string) {
@@ -197,12 +204,14 @@ function KpiTile({
   note,
   icon: Icon,
   tone = "accent",
+  href,
 }: {
   label: string;
   value: string;
   note: string;
   icon: React.ElementType;
   tone?: "accent" | "warning" | "danger" | "success";
+  href?: string;
 }) {
   const tones = {
     accent: "bg-v5-accent-soft text-v5-accent",
@@ -210,8 +219,8 @@ function KpiTile({
     danger: "bg-v5-danger-soft text-v5-danger",
     success: "bg-v5-success-soft text-v5-success",
   };
-  return (
-    <Card className="p-3">
+  const body = (
+    <Card className={cn("p-3 transition-colors", href && "hover:border-v5-accent/40 hover:bg-v5-bg/40")}>
       <div className="flex items-start justify-between gap-2">
         <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-v5-muted">{label}</div>
         <div className={`grid h-7 w-7 place-items-center rounded-lg ${tones[tone]}`}>
@@ -219,13 +228,25 @@ function KpiTile({
         </div>
       </div>
       <div className="mt-3 text-2xl font-bold tabular-nums tracking-tight text-v5-ink">{value}</div>
-      <div className="mt-1 text-[10px] text-v5-muted">{note}</div>
+      <div className="mt-1 flex items-center justify-between gap-1 text-[10px] text-v5-muted">
+        <span>{note}</span>
+        {href && <ArrowUpRight className="h-3 w-3 shrink-0 text-v5-muted" />}
+      </div>
     </Card>
   );
+  if (href) {
+    return (
+      <Link href={href} className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-v5-accent rounded-xl">
+        {body}
+      </Link>
+    );
+  }
+  return body;
 }
 
 export default function V5DashboardPage() {
-  const { user } = usePermissions();
+  const router = useRouter();
+  const { user, loading: userLoading } = usePermissions();
   const [period, setPeriod] = useState<PeriodKey>("month");
   const [tab, setTab] = useState<"overview" | "data" | "work" | "report">("overview");
   const [kpi, setKpi] = useState<KpiResponse | null>(null);
@@ -235,6 +256,7 @@ export default function V5DashboardPage() {
   const [refreshing, setRefreshing] = useState(false);
 
   async function load(showSpinner = true) {
+    if (user?.role === "SYSTEM_ADMIN") return;
     if (showSpinner) setLoading(true);
     setRefreshing(true);
     setError(null);
@@ -258,9 +280,14 @@ export default function V5DashboardPage() {
   }
 
   useEffect(() => {
+    if (userLoading) return;
+    if (user?.role === "SYSTEM_ADMIN") {
+      router.replace("/admin");
+      return;
+    }
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [period]);
+  }, [period, userLoading, user?.role]);
 
   const metrics = useMemo(
     () => (summary?.groups || []).flatMap((group) => group.metrics),
@@ -343,7 +370,11 @@ export default function V5DashboardPage() {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-semibold tracking-tight text-v5-ink">Tổng quan điều hành</h1>
-            <Badge variant="outline">Dữ liệu thật</Badge>
+            {summary?.dataQuality?.demoPresent ? (
+              <Badge variant="warning">Còn dữ liệu mẫu</Badge>
+            ) : (
+              <Badge variant="outline">Dữ liệu thật</Badge>
+            )}
           </div>
           <p className="mt-1 text-sm text-v5-muted">
             {user?.unitName || "Hải quan cửa khẩu Quốc tế Tà Lùng"} · {dataDate} · dữ liệu trực tiếp
@@ -440,6 +471,7 @@ export default function V5DashboardPage() {
           note={`${PERIOD_LABEL[period]} · số thuế phát sinh`}
           icon={CircleDollarSign}
           tone={revenueTone}
+          href="/v5/giao-ban"
         />
         <KpiTile
           label="Đang thực hiện"
@@ -447,6 +479,7 @@ export default function V5DashboardPage() {
           note={`${kpi?.kpis.totalTasks ?? 0} nhiệm vụ trong kỳ`}
           icon={ClipboardList}
           tone="accent"
+          href="/tasks?status=IN_PROGRESS"
         />
         <KpiTile
           label="Chờ duyệt / quá hạn"
@@ -454,6 +487,7 @@ export default function V5DashboardPage() {
           note={`${kpi?.kpis.waitingReview ?? 0} chờ duyệt · ${kpi?.kpis.overdue ?? 0} quá hạn`}
           icon={CalendarClock}
           tone="warning"
+          href="/approvals"
         />
         <KpiTile
           label="Hoàn thành"
@@ -461,6 +495,7 @@ export default function V5DashboardPage() {
           note={`${kpi?.kpis.completed ?? 0} nhiệm vụ đã xong`}
           icon={BadgeCheck}
           tone="success"
+          href="/tasks?status=COMPLETED"
         />
       </div>
 
@@ -645,25 +680,32 @@ export default function V5DashboardPage() {
             </div>
             <ClipboardList className="h-4 w-4 text-v5-accent" />
           </CardHeader>
-          <CardContent className="space-y-3">
-            {(kpi?.departmentBreakdown || [])
-              .slice()
-              .sort((a, b) => b.totalTasks - a.totalTasks)
-              .slice(0, 6)
-              .map((dept) => {
-                const max = Math.max(...(kpi?.departmentBreakdown || []).map((d) => d.totalTasks), 1);
-                return (
-                  <div key={dept.id}>
-                    <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
-                      <span className="truncate text-v5-ink">{dept.name}</span>
-                      <span className="font-semibold tabular-nums text-v5-muted">{dept.totalTasks}</span>
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-v5-line/60">
-                      <div className="h-full rounded-full bg-v5-accent/70" style={{ width: `${(dept.totalTasks / max) * 100}%` }} />
-                    </div>
+          <CardContent className="space-y-2.5">
+            {(() => {
+              const list = (kpi?.departmentBreakdown || [])
+                .map((d) => ({ id: d.id, name: d.name, count: Number(d.taskCount ?? d.totalTasks ?? 0) }))
+                .sort((a, b) => b.count - a.count)
+                .slice(0, 6);
+              const max = Math.max(...list.map((d) => d.count), 1);
+              return list.map((dept) => (
+                <Link
+                  key={dept.id}
+                  href={`/tasks?unitId=${dept.id}`}
+                  className="block rounded-lg px-2 py-1.5 -mx-2 transition-colors hover:bg-v5-bg"
+                >
+                  <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+                    <span className="truncate text-v5-ink">{dept.name}</span>
+                    <span className="font-semibold tabular-nums text-v5-muted">{dept.count}</span>
                   </div>
-                );
-              })}
+                  <div className="h-1.5 overflow-hidden rounded-full bg-v5-line/60">
+                    <div
+                      className="h-full rounded-full bg-v5-accent/70"
+                      style={{ width: `${Math.min(100, Math.round((dept.count / max) * 100))}%` }}
+                    />
+                  </div>
+                </Link>
+              ));
+            })()}
           </CardContent>
         </Card>
       </div>
