@@ -24,6 +24,8 @@ interface CatalogEntry {
   groupCode: string;
   title: string;
   convertFactor: number | null;
+  defaultProductItemId?: string | null;
+  defaultProduct?: { id: string; code: string; taskName: string; convertFactor: number | null } | null;
   sortOrder: number;
   sourceRow: number;
   status: string;
@@ -119,15 +121,32 @@ export default function WorkCatalogTab({ canManage, showToast }: Props) {
   const [savingSelectionMode, setSavingSelectionMode] = useState(false);
   const [factorDrafts, setFactorDrafts] = useState<Record<string, string>>({});
   const [savingFactorId, setSavingFactorId] = useState<string | null>(null);
+  const [productOptions, setProductOptions] = useState<
+    Array<{ id: string; code: string; taskName: string; convertFactor: number | null }>
+  >([]);
+  const [savingProductId, setSavingProductId] = useState<string | null>(null);
 
   const fetchAll = async () => {
     setLoading(true);
     try {
-      const [resCatalog, resVersions, resMappings] = await Promise.all([
+      const [resCatalog, resVersions, resMappings, resProducts] = await Promise.all([
         fetch("/api/work-catalog?includeInactive=1", { cache: "no-store" }),
         fetch("/api/work-catalog/versions", { cache: "no-store" }),
         fetch("/api/work-catalog/mappings", { cache: "no-store" }),
+        fetch("/api/products?limit=500", { cache: "no-store" }),
       ]);
+      if (resProducts.ok) {
+        const pj = await resProducts.json().catch(() => null);
+        const plist = Array.isArray(pj) ? pj : pj?.data || pj?.items || [];
+        setProductOptions(
+          plist.map((p: any) => ({
+            id: p.id,
+            code: p.code,
+            taskName: p.taskName,
+            convertFactor: p.convertFactor ?? null,
+          }))
+        );
+      }
       const catalogJson = await resCatalog.json();
       const versionsJson = await resVersions.json();
       const mappingJson = await resMappings.json();
@@ -357,6 +376,26 @@ export default function WorkCatalogTab({ canManage, showToast }: Props) {
       showToast("error", err.message || "Không lưu được ánh xạ bộ phận");
     } finally {
       setSavingDept(null);
+    }
+  };
+
+  const saveDefaultProduct = async (entry: CatalogEntry, nextProductId: string) => {
+    if (savingProductId) return;
+    setSavingProductId(entry.id);
+    try {
+      const res = await fetch(`/api/work-catalog/entries/${entry.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ defaultProductItemId: nextProductId || null }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Không lưu được ánh xạ sản phẩm QĐ1277");
+      showToast("success", "Đã cập nhật sản phẩm QĐ1277 mặc định");
+      await fetchAll();
+    } catch (err: any) {
+      showToast("error", err?.message || "Lỗi cập nhật ánh xạ sản phẩm QĐ1277");
+    } finally {
+      setSavingProductId(null);
     }
   };
 
@@ -643,6 +682,7 @@ export default function WorkCatalogTab({ canManage, showToast }: Props) {
                   <th className="px-3 py-2.5 text-left font-semibold">Mã</th>
                   <th className="px-3 py-2.5 text-left font-semibold">Bộ phận</th>
                   <th className="px-3 py-2.5 text-left font-semibold">Tên đầu việc thường xuyên</th>
+                  <th className="px-3 py-2.5 text-left font-semibold">SP QĐ1277 mặc định</th>
                   <th className="px-3 py-2.5 text-center font-semibold">Hệ số quy đổi</th>
                   <th className="px-3 py-2.5 text-center font-semibold">Dòng Excel</th>
                   <th className="px-3 py-2.5 text-center font-semibold">Trạng thái</th>
@@ -661,7 +701,31 @@ export default function WorkCatalogTab({ canManage, showToast }: Props) {
                         {e.groupCode}
                       </span>
                     </td>
-                    <td className="px-3 py-2 text-v5-ink font-medium min-w-[280px]">{e.title}</td>
+                    <td className="px-3 py-2 text-v5-ink font-medium min-w-[260px]">{e.title}</td>
+                    <td className="px-3 py-2 min-w-[220px]">
+                      {canManage ? (
+                        <select
+                          value={e.defaultProductItemId || ""}
+                          disabled={savingProductId === e.id}
+                          onChange={(ev) => saveDefaultProduct(e, ev.target.value)}
+                          className="w-full max-w-[260px] rounded border border-v5-line bg-v5-surface px-2 py-1 text-[11px] text-v5-ink focus:outline-none focus:ring-2 focus:ring-v5-accent/20"
+                          title="Gắn sản phẩm QĐ1277 mặc định để KQ tháng tự kế thừa hệ số"
+                        >
+                          <option value="">— Chưa ánh xạ —</option>
+                          {productOptions.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.code} · {p.taskName.slice(0, 60)} {p.convertFactor != null ? `(hs ${p.convertFactor})` : ""}
+                            </option>
+                          ))}
+                        </select>
+                      ) : e.defaultProduct ? (
+                        <span className="font-mono text-[11px] font-semibold text-v5-accent">
+                          {e.defaultProduct.code}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-v5-muted">—</span>
+                      )}
+                    </td>
                     <td className="px-3 py-2 text-center whitespace-nowrap">
                       {canManage ? (
                         <input

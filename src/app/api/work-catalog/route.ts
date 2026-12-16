@@ -77,6 +77,11 @@ export async function GET(req: NextRequest) {
                 }
               : {}),
           },
+          include: {
+            defaultProduct: {
+              select: { id: true, code: true, taskName: true, convertFactor: true },
+            },
+          },
           orderBy: [{ departmentOrder: "asc" }, { sortOrder: "asc" }],
         }),
         prisma.workCatalogEntry.findMany({

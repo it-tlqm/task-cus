@@ -146,6 +146,10 @@ export default function MonthlyResultsPage() {
     product?: { id: string; code: string; taskName: string; convertFactor: number | null } | null;
   }>>([]);
   const [workItemsLoading, setWorkItemsLoading] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkProducts, setBulkProducts] = useState<Array<{ id: string; code: string; taskName: string; convertFactor: number | null }>>([]);
+  const [bulkProductId, setBulkProductId] = useState("");
+  const [bulkTagging, setBulkTagging] = useState(false);
   const requestSeq = useRef(0);
   const [didInitScope, setDidInitScope] = useState(false);
 
@@ -216,6 +220,46 @@ export default function MonthlyResultsPage() {
       })
       .catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    fetch("/api/products?limit=500", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        const list = Array.isArray(json) ? json : json?.data || json?.items || [];
+        setBulkProducts(
+          list.map((p: any) => ({
+            id: p.id,
+            code: p.code,
+            taskName: p.taskName,
+            convertFactor: p.convertFactor ?? null,
+          }))
+        );
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleBulkTagProduct = async () => {
+    const ids = Array.from(selectedIds);
+    if (!ids.length || bulkTagging) return;
+    setBulkTagging(true);
+    try {
+      const res = await fetch("/api/monthly-results", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids, productItemId: bulkProductId || null }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Không gắn được sản phẩm hàng loạt");
+      toast.success(json.message || `Đã cập nhật ${ids.length} dòng kết quả`);
+      setSelectedIds(new Set());
+      setBulkProductId("");
+      await fetchData(year, month, personId);
+    } catch (err: any) {
+      toast.error(err?.message || "Lỗi gắn sản phẩm hàng loạt");
+    } finally {
+      setBulkTagging(false);
+    }
+  };
 
   useEffect(() => {
     if (!canPickPerson) return;
@@ -828,7 +872,7 @@ export default function MonthlyResultsPage() {
           periodType="MONTH"
           year={year}
           number={month}
-          taskResultScore={scorePreview?.averageD ?? null}
+          taskResultScore={scorePreview?.score70 ?? null}
         />
       )}
 
@@ -885,10 +929,68 @@ export default function MonthlyResultsPage() {
         </div>
       )}
 
+      {selectedIds.size > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-v5-accent/30 bg-v5-accent-soft/60 px-3 py-2.5 text-xs">
+          <div className="flex items-center gap-2 font-semibold text-v5-accent">
+            <span>Đã chọn {selectedIds.size} dòng kết quả</span>
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              className="text-[11px] font-normal underline text-v5-muted hover:text-v5-ink"
+            >
+              Bỏ chọn
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={bulkProductId}
+              onChange={(e) => setBulkProductId(e.target.value)}
+              className="h-8 max-w-[320px] rounded-lg border border-v5-line bg-v5-surface px-2 text-xs text-v5-ink"
+            >
+              <option value="">— Chọn sản phẩm QĐ1277 (hoặc bỏ trống để gỡ) —</option>
+              {bulkProducts.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.code} · {p.taskName.slice(0, 65)} {p.convertFactor != null ? `(hs ${p.convertFactor})` : ""}
+                </option>
+              ))}
+            </select>
+            <Button size="sm" onClick={handleBulkTagProduct} disabled={bulkTagging}>
+              {bulkTagging ? "Đang gắn…" : "Gắn SP hàng loạt"}
+            </Button>
+          </div>
+        </div>
+      )}
+
       <div className="bg-v5-surface rounded-xl border border-v5-line shadow-sm overflow-x-auto">
         <table className="w-full text-[12px] min-w-[1000px]">
           <thead>
             <tr className="bg-v5-bg text-v5-ink text-[11px] uppercase tracking-wide">
+              <th className="py-2.5 px-2 w-9 text-center">
+                <input
+                  type="checkbox"
+                  aria-label="Chọn tất cả dòng kết quả"
+                  checked={
+                    visibleItems.filter((x) => x.subjectKind !== "TASK_COLLABORATOR").length > 0 &&
+                    visibleItems
+                      .filter((x) => x.subjectKind !== "TASK_COLLABORATOR")
+                      .every((x) => selectedIds.has(x.id))
+                  }
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      setSelectedIds(
+                        new Set(
+                          visibleItems
+                            .filter((x) => x.subjectKind !== "TASK_COLLABORATOR")
+                            .map((x) => x.id)
+                        )
+                      );
+                    } else {
+                      setSelectedIds(new Set());
+                    }
+                  }}
+                  className="h-4 w-4 accent-v5-accent"
+                />
+              </th>
               {isAllPersons && <th className="py-2.5 px-3 text-left">Cán bộ</th>}
               <th className="py-2.5 px-3 text-left">Nhiệm vụ / Sản phẩm</th>
               <th className="py-2.5 px-3 text-left">Mã SP · Hệ số</th>
@@ -901,6 +1003,24 @@ export default function MonthlyResultsPage() {
           <tbody className="divide-y divide-v5-line">
             {visibleItems.map((it) => (
               <tr key={it.id} className="hover:bg-v5-bg">
+                <td className="py-2.5 px-2 text-center align-top">
+                  {it.subjectKind !== "TASK_COLLABORATOR" ? (
+                    <input
+                      type="checkbox"
+                      aria-label={`Chọn ${it.title}`}
+                      checked={selectedIds.has(it.id)}
+                      onChange={() =>
+                        setSelectedIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(it.id)) next.delete(it.id);
+                          else next.add(it.id);
+                          return next;
+                        })
+                      }
+                      className="mt-0.5 h-4 w-4 accent-v5-accent"
+                    />
+                  ) : null}
+                </td>
                 {isAllPersons && (
                   <td className="py-2.5 px-3 align-top">
                     <div className="font-semibold text-v5-ink">{it.person?.fullName || "—"}</div>

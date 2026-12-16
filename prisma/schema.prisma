@@ -332,6 +332,7 @@ model WorkCatalogEntry {
   departmentOrder Int      @default(0) @map("department_order")
   groupCode       String   @map("group_code") // Mã nhóm nguồn: NV, CNTT, CBL, PT, TH, DANG
   unitId          String?  @map("unit_id") // Gắn đơn vị thật sau khi Hải quan xác nhận (B2 phiếu 04)
+  defaultProductItemId String? @map("default_product_item_id")
   title           String
   convertFactor   Decimal? @map("convert_factor") @db.Decimal(12, 4) // Hệ số quy đổi trong file nguồn: NULL = chưa có, 0 = hệ số bằng 0
   sortOrder       Int      @default(0) @map("sort_order")
@@ -342,6 +343,7 @@ model WorkCatalogEntry {
 
   version   WorkCatalogVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
   unit      OrgUnit?           @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  defaultProduct ProductItem?  @relation("CatalogDefaultProduct", fields: [defaultProductItemId], references: [id], onDelete: SetNull)
   workItems PersonalWorkItem[]
   routineEntries RoutineEntry[]
   routineEntryTags RoutineEntryCatalogTag[]
@@ -351,6 +353,7 @@ model WorkCatalogEntry {
   @@unique([versionId, code])
   @@index([versionId, status, departmentOrder, sortOrder])
   @@index([versionId, department, title])
+  @@index([defaultProductItemId])
   @@map("work_catalog_entries")
 }
 
@@ -1356,6 +1359,7 @@ model ProductItem {
   linkedWorkItems WorkItemProduct[]
   routineEntries RoutineEntry[]
   personalWorkItems PersonalWorkItem[]
+  defaultForCatalogEntries WorkCatalogEntry[] @relation("CatalogDefaultProduct")
 
   @@index([versionId, groupId])
   @@map("product_items")
@@ -2174,7 +2178,7 @@ model ApprovalRouteSnapshot {
 }
 
 // ============================================================================
-// CH?M C�NG TH�NG + B�N GIAO NGU?I TR?C
+// CH?M C�NG TH�NG + B�N GIAO NGU?I TR?C
 // ============================================================================
 
 model AttendanceSheet {
@@ -2235,4 +2239,19 @@ model AttendanceHandover {
   @@unique([unitId, date])
   @@index([unitId, date])
   @@map("attendance_handovers")
+}
+
+model AttendanceConfirmation {
+  id          String   @id @default(uuid())
+  sheetId     String   @map("sheet_id")
+  personId    String   @map("person_id")
+  status      String   @default("CONFIRMED") // CONFIRMED | DISPUTED
+  note        String?
+  confirmedAt DateTime @default(now()) @map("confirmed_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([sheetId, personId])
+  @@index([sheetId])
+  @@map("attendance_confirmations")
 }

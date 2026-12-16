@@ -68,6 +68,23 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       }
     }
 
+    // ---- Ánh xạ mặc định sang Sản phẩm QĐ1277 ----
+    if (body.defaultProductItemId !== undefined) {
+      if (body.defaultProductItemId === null || body.defaultProductItemId === "") {
+        data.defaultProductItemId = null;
+      } else {
+        const pid = String(body.defaultProductItemId).trim();
+        const product = await prisma.productItem.findUnique({
+          where: { id: pid },
+          select: { id: true, status: true },
+        });
+        if (!product) {
+          return jsonError("Sản phẩm QĐ1277 được chọn không tồn tại trong danh mục", 400);
+        }
+        data.defaultProductItemId = product.id;
+      }
+    }
+
     if (Object.keys(data).length === 0) {
       return jsonError("Không có nội dung cần cập nhật", 400);
     }
@@ -82,6 +99,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         department: true,
         status: true,
         convertFactor: true,
+        defaultProductItemId: true,
+        defaultProduct: {
+          select: { id: true, code: true, taskName: true, convertFactor: true },
+        },
       },
     });
 
@@ -95,12 +116,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         title: entry.title,
         department: entry.department,
         convertFactor: entry.convertFactor === null ? null : Number(entry.convertFactor),
+        defaultProductItemId: entry.defaultProductItemId ?? null,
       },
       newData: {
         status: updated.status,
         versionCode: entry.version.code,
         convertFactor:
           updated.convertFactor === null ? null : Number(updated.convertFactor),
+        defaultProductItemId: updated.defaultProductItemId ?? null,
       },
     });
 

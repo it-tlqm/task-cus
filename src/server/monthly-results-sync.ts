@@ -74,6 +74,20 @@ export async function syncMonthlyResultsFromTasks(
           quantityUnit: true,
           factorSnapshot: true,
           productItemId: true,
+          catalogEntry: {
+            select: {
+              convertFactor: true,
+              defaultProductItemId: true,
+              defaultProduct: {
+                select: {
+                  id: true,
+                  convertFactor: true,
+                  status: true,
+                  version: { select: { status: true } },
+                },
+              },
+            },
+          },
           linkedProducts: {
             select: {
               productItemId: true,
@@ -129,12 +143,44 @@ export async function syncMonthlyResultsFromTasks(
       task.workItem?.linkedProducts.find((p) => p.reviewState === "CONFIRMED") ||
       task.workItem?.linkedProducts[0] ||
       null;
+    // Ánh xạ mặc định từ Danh mục TX -> Sản phẩm QĐ1277 (chỉ dùng khi đã cấu hình & sản phẩm đang ACTIVE).
+    let txDefaultProduct: { id: string; convertFactor: number | null } | null = null;
+    const wiDefault = task.workItem?.catalogEntry?.defaultProduct;
+    if (wiDefault && wiDefault.status === "ACTIVE" && wiDefault.version?.status === "ACTIVE") {
+      txDefaultProduct = { id: wiDefault.id, convertFactor: wiDefault.convertFactor ?? null };
+    } else if (task.sourceKind === "TX_CATALOG" && task.sourceRefId) {
+      const txEntry = await prisma.workCatalogEntry.findUnique({
+        where: { id: task.sourceRefId },
+        select: {
+          defaultProduct: {
+            select: {
+              id: true,
+              convertFactor: true,
+              status: true,
+              version: { select: { status: true } },
+            },
+          },
+        },
+      });
+      if (
+        txEntry?.defaultProduct &&
+        txEntry.defaultProduct.status === "ACTIVE" &&
+        txEntry.defaultProduct.version?.status === "ACTIVE"
+      ) {
+        txDefaultProduct = {
+          id: txEntry.defaultProduct.id,
+          convertFactor: txEntry.defaultProduct.convertFactor ?? null,
+        };
+      }
+    }
+
     const productItemId =
       (task.sourceKind === "QD1277_PRODUCT" && task.sourceRefId
         ? task.sourceRefId
         : null) ||
       task.workItem?.productItemId ||
       linkedProduct?.productItemId ||
+      txDefaultProduct?.id ||
       null;
 
     let factor =
@@ -142,6 +188,7 @@ export async function syncMonthlyResultsFromTasks(
       task.workItem?.factorSnapshot ??
       linkedProduct?.factorSnapshot ??
       linkedProduct?.productItem?.convertFactor ??
+      txDefaultProduct?.convertFactor ??
       null;
     if (factor === null || factor === undefined) {
       if (productItemId) {
@@ -185,15 +232,19 @@ export async function syncMonthlyResultsFromTasks(
           ...(task.workItemId ? [{ workItemId: task.workItemId }] : []),
         ],
       },
-      select: { id: true },
+      select: { id: true, productItemId: true, factorSnapshot: true },
     });
 
-    // Việc không khai báo số lượng: lấy theo đầu việc kế hoạch, nếu vẫn thiếu thì 1 việc.
-    // Hoàn thành thì ghi 1, chưa hoàn thành thì để trống để không tính vào điểm.
-    const assignedQty = task.assignedQty ?? task.workItem?.assignedQty ?? 1;
+    // KHÔNG bịa số lượng giao = 1 khi nhiệm vụ chưa khai báo số lượng (tuân thủ nguyên tắc QĐ1277: thiếu dữ liệu phải hiện rõ để bổ sung).
+    const assignedQty = task.assignedQty ?? task.workItem?.assignedQty ?? null;
     const completedQty =
       task.completedQty ??
-      (task.status === "COMPLETED" || task.status === "DONE" ? assignedQty : null);
+      (assignedQty !== null && (task.status === "COMPLETED" || task.status === "DONE")
+        ? assignedQty
+        : null);
+
+    const effectiveProductId = productItemId ?? existing?.productItemId ?? null;
+    const effectiveFactor = factor ?? existing?.factorSnapshot ?? null;
 
     const data = {
       taskId: task.id,
@@ -203,12 +254,12 @@ export async function syncMonthlyResultsFromTasks(
       completedQty,
       dueDate: task.currentDeadline,
       completedDate: task.completedDate,
-      factorSnapshot: factor ?? null,
+      factorSnapshot: effectiveFactor,
       lateCount: lateDays,
       reworkCount,
-      productItemId,
+      productItemId: effectiveProductId,
       workItemId: task.workItemId,
-      needsReview: false,
+      needsReview: effectiveProductId ? false : true,
       subjectKind: "TASK",
       subjectId: task.id,
       createdById: task.assignedById || task.ownerId,
@@ -290,7 +341,19 @@ export async function syncMonthlyResultsFromWorkItems(
       productItemId: true,
       catalogEntryId: true,
       product: { select: { convertFactor: true } },
-      catalogEntry: { select: { convertFactor: true } },
+      catalogEntry: {
+        select: {
+          convertFactor: true,
+          defaultProduct: {
+            select: {
+              id: true,
+              convertFactor: true,
+              status: true,
+              version: { select: { status: true } },
+            },
+          },
+        },
+      },
     },
   });
 
@@ -307,15 +370,28 @@ export async function syncMonthlyResultsFromWorkItems(
       const dueYm = vietnamYearMonth(item.dueDate);
       if (dueYm.year !== year || dueYm.month !== month) continue;
     }
+    const defaultMappedProduct =
+      item.catalogEntry?.defaultProduct &&
+      item.catalogEntry.defaultProduct.status === "ACTIVE" &&
+      item.catalogEntry.defaultProduct.version?.status === "ACTIVE"
+        ? item.catalogEntry.defaultProduct
+        : null;
     const catalogFactor =
       item.catalogEntry?.convertFactor == null
         ? null
         : Number(item.catalogEntry.convertFactor);
+    const resolvedProductId = item.productItemId ?? defaultMappedProduct?.id ?? null;
     const factor =
-      item.factorSnapshot ?? item.product?.convertFactor ?? catalogFactor ?? null;
+      item.factorSnapshot ??
+      item.product?.convertFactor ??
+      defaultMappedProduct?.convertFactor ??
+      catalogFactor ??
+      null;
 
-    const assignedQty = item.assignedQty ?? 1;
-    const completedQty = item.completedQty ?? (item.completedDate ? assignedQty : null);
+    // KHÔNG bịa số lượng giao = 1 khi đầu việc chưa khai báo số lượng.
+    const assignedQty = item.assignedQty ?? null;
+    const completedQty =
+      item.completedQty ?? (assignedQty !== null && item.completedDate ? assignedQty : null);
     const lateDays =
       item.completedDate && item.dueDate
         ? Math.max(
@@ -333,8 +409,11 @@ export async function syncMonthlyResultsFromWorkItems(
         personId,
         OR: [{ workItemId: item.id }, { idempotencyKey }],
       },
-      select: { id: true },
+      select: { id: true, productItemId: true, factorSnapshot: true },
     });
+
+    const effectiveProductId = resolvedProductId ?? existing?.productItemId ?? null;
+    const effectiveFactor = factor ?? existing?.factorSnapshot ?? null;
 
     const data = {
       workItemId: item.id,
@@ -344,11 +423,11 @@ export async function syncMonthlyResultsFromWorkItems(
       completedQty,
       dueDate: item.dueDate,
       completedDate: item.completedDate,
-      factorSnapshot: factor,
+      factorSnapshot: effectiveFactor,
       lateCount: lateDays,
       reworkCount: 0,
-      productItemId: item.productItemId,
-      needsReview: item.reviewState !== "CONFIRMED",
+      productItemId: effectiveProductId,
+      needsReview: item.reviewState !== "CONFIRMED" || !effectiveProductId,
       subjectKind: "WORK_ITEM",
       subjectId: item.id,
       createdById: personId,

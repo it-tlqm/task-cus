@@ -561,6 +561,75 @@ export async function PATCH(req: NextRequest) {
     const user = await authenticateRequest(req);
     if (!user) return jsonError("Yêu cầu đăng nhập", 401);
     const body = await req.json();
+    const isLeader = user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER";
+
+    // Gói 1B: Gắn sản phẩm QĐ1277 hàng loạt cho nhiều dòng KQ tháng cùng lúc.
+    if (Array.isArray(body.ids) && body.ids.length > 0 && body.productItemId !== undefined) {
+      const ids: string[] = Array.from(
+        new Set((body.ids as unknown[]).map((x) => String(x || "")).filter(Boolean))
+      ).slice(0, 100);
+      if (!ids.length) return jsonError("Chưa chọn dòng kết quả nào", 400);
+
+      let product: { id: string; code: string; convertFactor: number | null } | null = null;
+      if (body.productItemId) {
+        product = await prisma.productItem.findUnique({
+          where: { id: String(body.productItemId) },
+          select: { id: true, code: true, convertFactor: true },
+        });
+        if (!product) return jsonError("Sản phẩm QĐ1277 không tồn tại trong danh mục", 400);
+      }
+
+      const rows = await prisma.monthlyWorkResult.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, personId: true, subjectKind: true },
+      });
+      const allowedIds: string[] = [];
+      for (const r of rows) {
+        if (r.subjectKind === "TASK_COLLABORATOR") continue;
+        if (user.role === "STAFF" && r.personId !== user.personId) continue;
+        const target = await resolveTargetPerson(user, r.personId);
+        if (target.ok) allowedIds.push(r.id);
+      }
+      if (!allowedIds.length) {
+        return jsonError("Không có dòng kết quả hợp lệ trong phạm vi quyền của bạn", 403);
+      }
+
+      await prisma.monthlyWorkResult.updateMany({
+        where: { id: { in: allowedIds } },
+        data: product
+          ? {
+              productItemId: product.id,
+              factorSnapshot: product.convertFactor ?? null,
+              needsReview: !isLeader,
+            }
+          : {
+              productItemId: null,
+              factorSnapshot: null,
+              needsReview: true,
+            },
+      });
+      await recordAuditEvent({
+        actorId: user.id,
+        action: "MONTHLY_RESULT_TAG_PRODUCT",
+        resourceType: "MonthlyWorkResult",
+        resourceId: allowedIds[0],
+        newData: {
+          bulkCount: allowedIds.length,
+          ids: allowedIds,
+          productItemId: product?.id ?? null,
+          productCode: product?.code ?? null,
+          needsReview: product ? !isLeader : true,
+        },
+      });
+      return NextResponse.json({
+        success: true,
+        count: allowedIds.length,
+        message: product
+          ? `Đã gắn sản phẩm ${product.code} cho ${allowedIds.length} dòng kết quả${isLeader ? "" : " (chờ lãnh đạo đối chiếu)"}`
+          : `Đã gỡ sản phẩm QĐ1277 khỏi ${allowedIds.length} dòng kết quả`,
+      });
+    }
+
     const { id, productItemId, title, outputText, assignedQty, completedQty, dueDate, completedDate, evidenceRef, lateCount, reworkCount, notes, taskId, workItemId } = body;
     if (!id) return jsonError("Thiếu ID bản ghi", 400);
 
@@ -568,13 +637,13 @@ export async function PATCH(req: NextRequest) {
     if (!current) return jsonError("Bản ghi không tồn tại", 404);
     const target = await resolveTargetPerson(user, current.personId);
     if (!target.ok) return jsonError("Bạn không có quyền sửa bản ghi này", 403);
-    const isLeader = user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER";
     if (user.role === "STAFF" && current.personId !== user.personId) {
       return jsonError("Cán bộ chỉ được sửa kết quả của chính mình", 403);
     }
 
     // Chống tự sửa điểm phạt / số lượng đã đồng bộ: chỉ Lãnh đạo được sửa lateCount, reworkCount
-    // và các trường số liệu/hạn/hệ số trên dòng đồng bộ từ hệ thống.
+    // và các trường số liệu/hạn trên dòng đồng bộ từ hệ thống.
+    // Gói 1B: cho phép cán bộ đề xuất/gắn sản phẩm QĐ1277 (productItemId) trên dòng của chính mình (needsReview=true để lãnh đạo đối chiếu).
     const isSyncedRow = Boolean(current.taskId || current.workItemId || current.subjectKind);
     if (!isLeader) {
       if (lateCount !== undefined || reworkCount !== undefined) {
@@ -586,12 +655,11 @@ export async function PATCH(req: NextRequest) {
           completedQty !== undefined ||
           dueDate !== undefined ||
           completedDate !== undefined ||
-          productItemId !== undefined ||
           workItemId !== undefined ||
           taskId !== undefined)
       ) {
         return jsonError(
-          "Dòng kết quả đồng bộ từ nhiệm vụ/đầu việc chỉ cho phép cán bộ bổ sung ghi chú và minh chứng; điều chỉnh số liệu do lãnh đạo thực hiện",
+          "Dòng kết quả đồng bộ từ nhiệm vụ/đầu việc chỉ cho phép cán bộ gắn sản phẩm QĐ1277, bổ sung ghi chú và minh chứng; điều chỉnh số lượng/hạn do lãnh đạo thực hiện",
           403
         );
       }
@@ -656,7 +724,7 @@ export async function PATCH(req: NextRequest) {
         if (!item) return jsonError("Sản phẩm không tồn tại trong danh mục", 400);
         updateData.productItemId = productItemId;
         updateData.factorSnapshot = item.convertFactor ?? null;
-        updateData.needsReview = false;
+        updateData.needsReview = !isLeader;
       } else {
         updateData.productItemId = null;
         updateData.factorSnapshot = null;
@@ -678,9 +746,22 @@ export async function PATCH(req: NextRequest) {
       }
       throw err;
     }
+    // Nếu chỉ gắn sản phẩm QĐ1277 / ghi chú / minh chứng thì ghi action MONTHLY_RESULT_TAG_PRODUCT
+    // để không cắt đứt đồng bộ tiến độ/hạn từ nhiệm vụ trong các lần sync tiếp theo.
+    const onlyMetadataOrProduct =
+      assignedQty === undefined &&
+      completedQty === undefined &&
+      dueDate === undefined &&
+      completedDate === undefined &&
+      lateCount === undefined &&
+      reworkCount === undefined &&
+      title === undefined &&
+      outputText === undefined &&
+      workItemId === undefined &&
+      taskId === undefined;
     await recordAuditEvent({
       actorId: user.id,
-      action: "MONTHLY_RESULT_UPDATE",
+      action: onlyMetadataOrProduct ? "MONTHLY_RESULT_TAG_PRODUCT" : "MONTHLY_RESULT_UPDATE",
       resourceType: "MonthlyWorkResult",
       resourceId: id,
       oldData: {
