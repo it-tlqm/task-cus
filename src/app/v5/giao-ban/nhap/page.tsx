@@ -34,6 +34,7 @@ import {
 import { Badge } from "@/components/v5/ui/badge";
 import { Button } from "@/components/v5/ui/button";
 import { Card } from "@/components/v5/ui/card";
+import { MetricExcelImport } from "@/components/metrics/MetricExcelImport";
 
 interface EntryValue {
   classificationId: string;
@@ -860,6 +861,25 @@ export default function V5EntryPage() {
           >
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           </Button>
+          <MetricExcelImport
+            metrics={groups.flatMap((g) =>
+              g.metrics.map((m) => ({
+                id: m.id,
+                code: m.code,
+                name: m.name,
+                unitLabel: m.unitLabel,
+                canEnter: m.canEnter,
+                values: m.values.map((v) => ({
+                  classificationId: v.classificationId,
+                  label: v.label,
+                })),
+              }))
+            )}
+            date={date}
+            entryPeriod={data?.entryPeriod || "DAY"}
+            periodLabel={data?.period?.label || fmtDate(date)}
+            onImported={() => load(date)}
+          />
           <Button
             variant="outline"
             size="sm"

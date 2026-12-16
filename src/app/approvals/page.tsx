@@ -37,6 +37,7 @@ interface ApprovalItem {
   type: "delay" | "result" | "plan";
   urgent?: boolean;
   timeAgo: string;
+  waitingDays?: number;
   submitter: string;
   unit: string;
   reason?: string;
@@ -116,11 +117,16 @@ function getFileIcon(mimeType: string, fileName: string) {
   return { icon: "description", color: "text-v5-muted bg-v5-bg border-v5-line" };
 }
 
+function computeWaitingDays(iso?: string | null): number {
+  if (!iso) return 0;
+  const ts = new Date(iso).getTime();
+  if (Number.isNaN(ts)) return 0;
+  return Math.max(0, Math.floor((Date.now() - ts) / 86_400_000));
+}
+
 function formatWaitingAge(iso?: string | null, fallback = "Đang chờ xử lý"): string {
   if (!iso) return fallback;
-  const ts = new Date(iso).getTime();
-  if (Number.isNaN(ts)) return fallback;
-  const diffDays = Math.floor((Date.now() - ts) / 86_400_000);
+  const diffDays = computeWaitingDays(iso);
   if (diffDays <= 0) return "Hôm nay";
   return `Chờ ${diffDays} ngày`;
 }
@@ -131,6 +137,8 @@ export default function ApprovalsPage() {
   const myPersonId = user?.personId || null;
   const [activeTab, setActiveTab] = useState<"all" | "plan" | "result" | "delay">("all");
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  const [bulkApproving, setBulkApproving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [processingId, setProcessingId] = useState<string | null>(null);
 
@@ -249,6 +257,7 @@ export default function ApprovalsPage() {
               type: "result",
               urgent: t.priority === "Cao" || t.priority === "Khẩn",
               timeAgo: formatWaitingAge(t.updatedAt || t.createdAt, "Chờ nghiệm thu"),
+              waitingDays: computeWaitingDays(t.updatedAt || t.createdAt),
               submitter: t.owner?.fullName || "Cán bộ tác nghiệp",
               unit: t.unit?.name || "BP Nghiệp vụ Hải quan",
               reason: t.actualResultText?.trim() || "Chưa có mô tả kết quả chi tiết.",
@@ -285,6 +294,7 @@ export default function ApprovalsPage() {
                 type: "delay",
                 urgent: true,
                 timeAgo: formatWaitingAge(pendingReq.createdAt || t.updatedAt, "Chờ duyệt hạn"),
+                waitingDays: computeWaitingDays(pendingReq.createdAt || t.updatedAt),
                 submitter: pendingReq.requestedBy?.fullName || t.owner?.fullName || "Cán bộ tác nghiệp",
                 unit: t.unit?.name || "BP Nghiệp vụ Hải quan",
                 reason: pendingReq.reason?.trim() || "Chưa ghi rõ lý do gia hạn.",
@@ -313,6 +323,7 @@ export default function ApprovalsPage() {
               type: "plan",
               urgent: false,
               timeAgo: formatWaitingAge(p.updatedAt || p.createdAt, "Chờ ký duyệt"),
+              waitingDays: computeWaitingDays(p.updatedAt || p.createdAt),
               submitter: p.creator?.fullName || p.unit?.name || "Người lập kế hoạch",
               unit: p.unit?.name || "Hải quan cửa khẩu Quốc tế Tà Lùng",
               reason: p.summary?.trim() || (p.period?.title ? `Kỳ công tác: ${p.period.title}` : "Kế hoạch đang chờ xem xét ký duyệt."),
@@ -396,6 +407,48 @@ export default function ApprovalsPage() {
     if (activeTab === "all") return true;
     return item.type === activeTab;
   });
+
+  // Gói 1D: Duyệt hàng loạt — gửi từng quyết định độc lập qua ApprovalCase để giữ nguyên kiểm toán & SoD
+  const handleBulkApprove = async () => {
+    const picked = filteredItems.filter((item) => selectedKeys.has(approvalItemKey(item)));
+    if (!picked.length || bulkApproving) return;
+    if (!confirm(`Xác nhận phê duyệt đồng ý cho ${picked.length} hồ sơ đã chọn?`)) return;
+    setBulkApproving(true);
+    let okCount = 0;
+    const failedMsgs: string[] = [];
+    try {
+      for (const item of picked) {
+        const ref = resolveCaseRef(item);
+        if (!ref) {
+          failedMsgs.push(`${item.code}: không xác định được loại hồ sơ`);
+          continue;
+        }
+        const res = await fetch(`/api/approvals/${ref.caseType}/${ref.resourceId}/decision`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "AGREE",
+            reason: "Phê duyệt hàng loạt tại hộp duyệt hợp nhất",
+          }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (res.ok) okCount += 1;
+        else failedMsgs.push(`${item.code}: ${json?.error || "không thể duyệt"}`);
+      }
+      if (okCount > 0) {
+        toast.success(`Đã phê duyệt thành công ${okCount}/${picked.length} hồ sơ`);
+      }
+      if (failedMsgs.length > 0) {
+        toast.error(`Có ${failedMsgs.length} hồ sơ cần xử lý riêng: ${failedMsgs[0]}`);
+      }
+      setSelectedKeys(new Set());
+      await fetchLiveApprovals();
+      await fetchDecidedCases();
+      window.dispatchEvent(new Event("notifications-updated"));
+    } finally {
+      setBulkApproving(false);
+    }
+  };
 
   return (
     <div className="w-full pb-4">
@@ -505,6 +558,48 @@ export default function ApprovalsPage() {
           ))}
         </div>
 
+        {filteredItems.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-v5-line bg-v5-surface px-3 py-2 text-xs">
+            <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-v5-ink">
+              <input
+                type="checkbox"
+                checked={
+                  filteredItems.length > 0 &&
+                  filteredItems.every((i) => selectedKeys.has(approvalItemKey(i)))
+                }
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    setSelectedKeys(new Set(filteredItems.map(approvalItemKey)));
+                  } else {
+                    setSelectedKeys(new Set());
+                  }
+                }}
+                className="h-4 w-4 accent-v5-accent"
+              />
+              <span>
+                {selectedKeys.size > 0
+                  ? `Đã chọn ${selectedKeys.size}/${filteredItems.length} hồ sơ`
+                  : `Chọn tất cả (${filteredItems.length} hồ sơ)`}
+              </span>
+            </label>
+            {selectedKeys.size > 0 && (
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSelectedKeys(new Set())}
+                  disabled={bulkApproving}
+                >
+                  Bỏ chọn
+                </Button>
+                <Button size="sm" onClick={handleBulkApprove} disabled={bulkApproving}>
+                  {bulkApproving ? "Đang phê duyệt…" : `Phê duyệt ${selectedKeys.size} hồ sơ`}
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Cards List */}
         <div id="approval-list" data-tour="approval-list" className="flex flex-col gap-space-md scroll-mt-24">
           {loading ? (
@@ -538,11 +633,33 @@ export default function ApprovalsPage() {
                   {/* Header row */}
                   <div className="flex items-start justify-between gap-space-sm mb-space-xs pt-1">
                     <div className="flex items-center gap-space-xs flex-wrap">
+                      <input
+                        type="checkbox"
+                        aria-label={`Chọn hồ sơ ${item.code}`}
+                        checked={selectedKeys.has(approvalItemKey(item))}
+                        onChange={() =>
+                          setSelectedKeys((prev) => {
+                            const next = new Set(prev);
+                            const k = approvalItemKey(item);
+                            if (next.has(k)) next.delete(k);
+                            else next.add(k);
+                            return next;
+                          })
+                        }
+                        className="h-4 w-4 accent-v5-accent"
+                      />
                       {item.urgent && (
                         <span className="px-space-xs py-0.5 bg-v5-danger-soft text-v5-danger rounded text-[11px] font-bold flex items-center gap-1">
                           <V5Icon name="alarm" className="text-[13px]" />
                           Khẩn cấp
                         </span>
+                      )}
+                      {(item.waitingDays ?? 0) >= 3 ? (
+                        <Badge variant="danger">Quá hạn duyệt ({item.waitingDays} ngày)</Badge>
+                      ) : (item.waitingDays ?? 0) === 2 ? (
+                        <Badge variant="warning">Sắp quá hạn (2 ngày)</Badge>
+                      ) : (
+                        <Badge variant="outline">Trong hạn xử lý</Badge>
                       )}
                       <span className="text-[11px] text-v5-muted font-mono font-bold">
                         {item.code}
