@@ -28,6 +28,7 @@ import { Button } from "@/components/v5/ui/button";
 import { Progress } from "@/components/v5/ui/progress";
 import { RevenueCharts } from "@/components/v5/RevenueCharts";
 import { RevenueSummaryTable } from "@/components/v5/RevenueSummaryTable";
+import { DashboardOpsStrip, type DashboardOpsPulse } from "@/components/v5/DashboardOpsStrip";
 
 type PeriodKey = "week" | "month" | "year";
 
@@ -94,6 +95,7 @@ interface KpiResponse {
     completionRate: number | null;
     averageProgress: number | null;
   };
+  opsPulse?: DashboardOpsPulse;
   departmentBreakdown?: Array<{ id: string; name: string; taskCount?: number; totalTasks?: number }>;
   hotAlerts?: Array<{ id: string; code: string; title: string; severity: string; type: string }>;
   selectedPeriod?: { title?: string };
@@ -298,7 +300,15 @@ export default function V5DashboardPage() {
     [metrics]
   );
   const revenueValue = revenueMetric?.cols?.[PERIOD_COL[period]] ?? null;
+  const revenueYearValue = revenueMetric?.cols?.year ?? null;
   const comparisonRow = summary?.comparison?.rows?.[0];
+  const revenueTileUsesYearFallback = period === "month" && revenueValue === null && revenueYearValue !== null;
+  const revenueTileValue = revenueTileUsesYearFallback ? revenueYearValue : revenueValue;
+  const btcPercentText =
+    comparisonRow?.btc?.percentText ||
+    (comparisonRow?.btc?.percent != null
+      ? `${comparisonRow.btc.percent.toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%`
+      : null);
   const matchingTarget = revenueMetric?.targets?.find((t) => t.periodType === period.toUpperCase());
   const targetBlock =
     period === "month"
@@ -406,9 +416,9 @@ export default function V5DashboardPage() {
         <nav className="flex gap-5">
           {[
             { key: "overview" as const, label: "Tổng quan" },
-            { key: "data" as const, label: "Số liệu" },
+            { key: "data" as const, label: "Số liệu thu" },
             { key: "work" as const, label: "Công việc" },
-            { key: "report" as const, label: "Báo cáo" },
+            { key: "report" as const, label: "Giao ban tuần" },
           ].map((item) => (
             <button
               key={item.key}
@@ -448,29 +458,17 @@ export default function V5DashboardPage() {
         </div>
       </div>
 
-      <div id="v5-data" className="scroll-mt-16">
-        <div data-tour="dashboard-summary">
-          <RevenueSummaryTable
-            groups={summary?.groups || []}
-            comparison={summary?.comparison}
-            latestDate={revenueMetric?.latestDate}
-            period={period}
-            periodLabel={PERIOD_LABEL[period]}
-            onSaved={() => load(false)}
-          />
-        </div>
-        <div className="mt-3">
-          <RevenueCharts metrics={metrics} comparison={summary?.comparison} />
-        </div>
-      </div>
-
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
         <KpiTile
-          label="Thu NSNN"
-          value={fmtMetricCompact(revenueValue, { displayScale: 1, decimals: 0, unitLabel: "đồng" }, { withUnit: false })}
-          note={`${PERIOD_LABEL[period]} · số thuế phát sinh`}
+          label={revenueTileUsesYearFallback ? "Thu NSNN (Lũy kế năm)" : "Thu NSNN"}
+          value={fmtMetricCompact(revenueTileValue, { displayScale: 1, decimals: 0, unitLabel: "đồng" }, { withUnit: false })}
+          note={
+            revenueTileUsesYearFallback
+              ? `Tháng này chưa phát sinh${btcPercentText ? ` · ${btcPercentText.replace(/%$/, "")}% chỉ tiêu BTC` : ""}`
+              : `${PERIOD_LABEL[period]} · số thuế phát sinh`
+          }
           icon={CircleDollarSign}
-          tone={revenueTone}
+          tone={revenueTileUsesYearFallback ? "accent" : revenueTone}
           href="/v5/giao-ban"
         />
         <KpiTile
@@ -486,7 +484,7 @@ export default function V5DashboardPage() {
           value={String((kpi?.kpis.waitingReview ?? 0) + (kpi?.kpis.overdue ?? 0))}
           note={`${kpi?.kpis.waitingReview ?? 0} chờ duyệt · ${kpi?.kpis.overdue ?? 0} quá hạn`}
           icon={CalendarClock}
-          tone="warning"
+          tone={(kpi?.kpis.overdue ?? 0) > 0 ? "danger" : "warning"}
           href="/approvals"
         />
         <KpiTile
@@ -499,6 +497,29 @@ export default function V5DashboardPage() {
         />
       </div>
 
+      <DashboardOpsStrip
+        pulse={kpi?.opsPulse}
+        user={user}
+        inProgressTasks={kpi?.kpis.inProgress ?? 0}
+      />
+
+      <div id="v5-data" className="scroll-mt-16">
+        <div data-tour="dashboard-summary">
+          <RevenueSummaryTable
+            groups={summary?.groups || []}
+            comparison={summary?.comparison}
+            latestDate={revenueMetric?.latestDate}
+            period={period}
+            periodLabel={PERIOD_LABEL[period]}
+            demoPresent={Boolean(summary?.dataQuality?.demoPresent)}
+            onSaved={() => load(false)}
+          />
+        </div>
+        <div className="mt-3">
+          <RevenueCharts metrics={metrics} comparison={summary?.comparison} />
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-12">
         <Card className="overflow-hidden xl:col-span-7">
           <div className="border-b border-v5-line/70 bg-v5-accent-soft/60 px-5 py-4">
@@ -509,57 +530,94 @@ export default function V5DashboardPage() {
                     <CircleDollarSign className="h-4 w-4" />
                   </span>
                   <div>
-                    <h2 className="text-sm font-semibold text-v5-ink">Thu NSNN</h2>
-                    <p className="text-[10px] text-v5-muted">{PERIOD_LABEL[period]} · số thuế phát sinh</p>
+                    <h2 className="text-sm font-semibold text-v5-ink">
+                      {revenueTileUsesYearFallback ? "Thu NSNN — Lũy kế năm" : "Thu NSNN"}
+                    </h2>
+                    <p className="text-[10px] text-v5-muted">
+                      {revenueTileUsesYearFallback
+                        ? "Tháng này chưa phát sinh · hiển thị lũy kế năm"
+                        : `${PERIOD_LABEL[period]} · số thuế phát sinh`}
+                    </p>
                   </div>
                 </div>
                 <div className="mt-4 text-[40px] font-bold leading-none tracking-[-0.04em] tabular-nums text-v5-ink">
-                  {fmtMetricCompact(revenueValue, { displayScale: 1, decimals: 0, unitLabel: "đồng" }, { withUnit: false })}
+                  {fmtMetricCompact(revenueTileValue, { displayScale: 1, decimals: 0, unitLabel: "đồng" }, { withUnit: false })}
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-v5-muted">
-                  <span className={`font-semibold ${revenuePercentTone}`}>
-                    {displayPercent === null
-                      ? revenueTarget === null
-                        ? "Chưa có chỉ tiêu"
-                        : "Chưa tính %"
-                      : `${displayPercent.toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%`}
-                  </span>
-                  {displayPercent !== null && <span>so với chỉ tiêu</span>}
-                  <Badge variant={revenueTone === "success" ? "success" : revenueTone === "warning" ? "warning" : "danger"}>
-                    {revenueBadgeLabel}
-                  </Badge>
-                  <span className="text-v5-line">·</span>
-                  <span>
-                    {revenueTargetLabel}:{" "}
-                    <b className="font-semibold text-v5-ink">
-                      {revenueTarget !== null
-                        ? fmtMetricCompact(revenueTarget, { displayScale: 1, decimals: 0, unitLabel: "đồng" }, { withUnit: false })
-                        : "—"}
-                    </b>
-                  </span>
+                  {revenueTileUsesYearFallback ? (
+                    <>
+                      <span className="font-semibold text-v5-accent">
+                        {btcPercentText ? `${btcPercentText.replace(/%$/, "")}%` : "—"}
+                      </span>
+                      <span>so với chỉ tiêu BTC</span>
+                      <Badge variant="outline">Lũy kế năm</Badge>
+                      <span className="text-v5-line">·</span>
+                      <span>
+                        Chỉ tiêu BTC:{" "}
+                        <b className="font-semibold text-v5-ink">
+                          {comparisonRow?.btc?.targetValue != null
+                            ? fmtMetricCompact(comparisonRow.btc.targetValue, { displayScale: 1, decimals: 0, unitLabel: "đồng" }, { withUnit: false })
+                            : "—"}
+                        </b>
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className={`font-semibold ${revenuePercentTone}`}>
+                        {displayPercent === null
+                          ? revenueTarget === null
+                            ? "Chưa có chỉ tiêu"
+                            : "Chưa tính %"
+                          : `${displayPercent.toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%`}
+                      </span>
+                      {displayPercent !== null && <span>so với chỉ tiêu</span>}
+                      <Badge variant={revenueTone === "success" ? "success" : revenueTone === "warning" ? "warning" : "danger"}>
+                        {revenueBadgeLabel}
+                      </Badge>
+                      <span className="text-v5-line">·</span>
+                      <span>
+                        {revenueTargetLabel}:{" "}
+                        <b className="font-semibold text-v5-ink">
+                          {revenueTarget !== null
+                            ? fmtMetricCompact(revenueTarget, { displayScale: 1, decimals: 0, unitLabel: "đồng" }, { withUnit: false })
+                            : "—"}
+                        </b>
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => window.dispatchEvent(new Event("v5:open-anchors"))}
-              >
-                <Pencil className="h-3.5 w-3.5" /> Nhập lũy kế
-              </Button>
-              <Button variant="outline" size="sm" asChild>
-                <Link href="/v5/giao-ban">
-                  Chi tiết <ArrowUpRight className="h-3.5 w-3.5" />
-                </Link>
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => window.dispatchEvent(new Event("v5:open-anchors"))}
+                >
+                  <Pencil className="h-3.5 w-3.5" /> Nhập lũy kế
+                </Button>
+                <Button variant="outline" size="sm" asChild>
+                  <Link href="/v5/giao-ban">
+                    Chi tiết <ArrowUpRight className="h-3.5 w-3.5" />
+                  </Link>
+                </Button>
+              </div>
             </div>
           </div>
           <div className="grid grid-cols-2 divide-x divide-v5-line/70 sm:grid-cols-4">
-            {[
-              { label: "Kỳ này", value: revenueValue },
-              { label: comparisonRow?.prevMonth?.label || "Tháng trước", value: comparisonRow?.prevMonth?.value ?? null },
-              { label: comparisonRow?.samePeriodLastYear?.label || "Cùng kỳ", value: comparisonRow?.samePeriodLastYear?.value ?? null },
-              { label: revenueTargetLabel, value: revenueTarget },
-            ].map((item) => (
+            {(revenueTileUsesYearFallback
+              ? [
+                  { label: "Lũy kế năm", value: revenueYearValue },
+                  { label: comparisonRow?.prevMonth?.label || "Tháng trước", value: comparisonRow?.prevMonth?.value ?? null },
+                  { label: "Chỉ tiêu BTC", value: comparisonRow?.btc?.targetValue ?? null },
+                  { label: "Chỉ tiêu UBND", value: comparisonRow?.ubnd?.targetValue ?? null },
+                ]
+              : [
+                  { label: "Kỳ này", value: revenueValue },
+                  { label: comparisonRow?.prevMonth?.label || "Tháng trước", value: comparisonRow?.prevMonth?.value ?? null },
+                  { label: comparisonRow?.samePeriodLastYear?.label || "Cùng kỳ", value: comparisonRow?.samePeriodLastYear?.value ?? null },
+                  { label: revenueTargetLabel, value: revenueTarget },
+                ]
+            ).map((item) => (
               <div key={item.label} className="px-4 py-3">
                 <div className="text-[9px] font-semibold uppercase tracking-wide text-v5-muted">{item.label}</div>
                 <div className="mt-1 truncate text-sm font-semibold tabular-nums text-v5-ink">

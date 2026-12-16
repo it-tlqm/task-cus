@@ -61,12 +61,12 @@ export function FeedbackButton() {
         onClick={() => setOpen(true)}
         title="Gửi góp ý / báo lỗi cho lãnh đạo & kỹ thuật"
         aria-label="Gửi góp ý hoặc báo lỗi"
-        className={`focus-ring fixed bottom-36 left-4 z-40 h-11 items-center gap-1.5 rounded-full bg-v5-accent pl-3 pr-4 text-white shadow-sm transition-transform hover:opacity-90 active:scale-95 lg:bottom-24 lg:left-[calc(var(--sidebar-width,260px)+16px)] ${
+        className={`focus-ring fixed bottom-20 right-4 z-40 h-9 items-center gap-1.5 rounded-full border border-v5-line bg-v5-surface px-3 text-v5-accent shadow-sm transition-colors hover:border-v5-accent hover:bg-v5-accent hover:text-white active:scale-95 lg:bottom-5 lg:right-5 ${
           pathname.startsWith("/roster") ? "hidden lg:flex" : "flex"
         }`}
       >
-        <V5Icon name="campaign" className="text-[20px]" />
-        <span className="text-xs font-bold">Góp ý</span>
+        <V5Icon name="campaign" className="text-[16px]" />
+        <span className="text-[11px] font-semibold">Góp ý</span>
       </button>
 
       {open && (
