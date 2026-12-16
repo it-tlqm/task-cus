@@ -10,7 +10,7 @@ services:
     restart: always
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-TalungCus2026SecurePass}
       POSTGRES_DB: ${POSTGRES_DB:-talung_cus_work}
     volumes:
       - talung_pgdata:/var/lib/postgresql/data
@@ -37,8 +37,8 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-talung_cus_work}?schema=public
-      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-TalungCus2026SecurePass}@db:5432/${POSTGRES_DB:-talung_cus_work}?schema=public
+      JWT_SECRET: ${JWT_SECRET:-talung_cus_work_production_jwt_secret_2026_super_secure_key}
       ENABLE_DEMO_LOGIN: ${ENABLE_DEMO_LOGIN:-false}
       NEXT_PUBLIC_APP_TITLE: "Hệ thống Quản lý Kế hoạch & Điều hành Tác nghiệp Hải quan Cửa khẩu Quốc tế Tà Lùng"
       NODE_ENV: production

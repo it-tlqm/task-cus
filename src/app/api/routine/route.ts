@@ -757,8 +757,6 @@ export async function POST(req: NextRequest) {
             // F18: nhật ký tác nghiệp KHÔNG tự động là công việc đã được lãnh đạo nghiệm thu
             reviewState: "DRAFT",
             title: title.trim(),
-            dueDate: occurrenceStatus === "NOT_OCCURRED" ? null : workDate,
-            completedDate: occurrenceStatus === "NOT_OCCURRED" ? null : workDate,
             status:
               occurrenceStatus === "NOT_OCCURRED"
                 ? "NOT_OCCURRED"

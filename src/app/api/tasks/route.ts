@@ -646,45 +646,43 @@ export async function POST(req: NextRequest) {
           (created as any).workItemId = wi.id;
         }
       }
-
-      // YC-32: gắn nhiệm vụ vào đầu việc (nếu có) NGAY TRONG CÙNG TRANSACTION để đảm bảo liên kết 2 chiều nguyên tử
-      if (linkedWorkItem) {
-        await tx.personalWorkItem.updateMany({
-          where: { id: linkedWorkItem.id, taskId: null },
-          data: { taskId: created.id },
-        });
-        if (linkedWorkItem.planItemId) {
-          await tx.planTaskLink.upsert({
-            where: {
-              planItemId_taskId: {
-                planItemId: linkedWorkItem.planItemId,
-                taskId: created.id,
-              },
-            },
-            create: {
-              planItemId: linkedWorkItem.planItemId,
-              taskId: created.id,
-            },
-            update: {},
-          });
-        }
-        if (!created.workItemId) {
-          await tx.task.update({
-            where: { id: created.id },
-            data: { workItemId: linkedWorkItem.id },
-          });
-          (created as any).workItemId = linkedWorkItem.id;
-          linkedWorkItemId = linkedWorkItem.id;
-        }
-      }
-
       return { task: created, deduplicated: false, workItemId: linkedWorkItemId };
     });
 
     // YC-04: request trùng trong cửa sổ 120s → trả về bản ghi đã tạo, không spam thông báo
     const createdTask = newTask.task;
 
+    // YC-32: gắn nhiệm vụ vào đầu việc (nếu chưa có) — liên kết 2 chiều, không tạo thêm Task
     if (linkedWorkItem) {
+      await prisma.personalWorkItem.updateMany({
+        where: { id: linkedWorkItem.id, taskId: null },
+        data: { taskId: createdTask.id },
+      });
+      // Nếu đầu việc thuộc một hạng mục kế hoạch, giữ luôn liên kết kế hoạch
+      // để báo cáo theo kỳ nhìn thấy nhiệm vụ (trước đây chỉ có workItemId).
+      if (linkedWorkItem.planItemId) {
+        await prisma.planTaskLink.upsert({
+          where: {
+            planItemId_taskId: {
+              planItemId: linkedWorkItem.planItemId,
+              taskId: createdTask.id,
+            },
+          },
+          create: {
+            planItemId: linkedWorkItem.planItemId,
+            taskId: createdTask.id,
+          },
+          update: {},
+        });
+      }
+      // Liên kết hai chiều đầy đủ: Task.workItemId ←→ PersonalWorkItem.taskId
+      if (!createdTask.workItemId) {
+        await prisma.task.update({
+          where: { id: createdTask.id },
+          data: { workItemId: linkedWorkItem.id },
+        });
+        (createdTask as any).workItemId = linkedWorkItem.id;
+      }
       await recordAuditEvent({
         actorId: user.id,
         action: "WORK_ITEM_TASK_LINK",

@@ -17,11 +17,6 @@ import { authenticateRequest } from "@/server/auth";
 import { getAuthorizedUnitIds, jsonError } from "@/server/guard";
 import { recordAuditEvent } from "@/server/audit";
 import { ensureEvidenceStorageReady } from "@/server/storage";
-import {
-  sanitizeEvidenceFileName,
-  validateEvidenceContent,
-  validateEvidenceFile,
-} from "@/server/work-evidence";
 import { canReviewAsDirectLeader } from "@/server/work-item-review";
 
 export const runtime = "nodejs";
@@ -121,16 +116,11 @@ export async function POST(req: NextRequest) {
     let fileSize: number | null = null;
     let mimeType: string | null = null;
     if (file && typeof (file as any).arrayBuffer === "function" && kind !== "REMOVE") {
-      const f = file as File;
-      const safeName = sanitizeEvidenceFileName(f.name);
-      const metaCheck = validateEvidenceFile(safeName, f.size);
-      if (!metaCheck.ok) return jsonError(metaCheck.message, 400);
-      const buffer = Buffer.from(await f.arrayBuffer());
-      const contentCheck = validateEvidenceContent(buffer, safeName);
-      if (!contentCheck.ok) return jsonError(contentCheck.message, 400);
+      const buffer = Buffer.from(await (file as Blob).arrayBuffer());
+      const safeName = (file as File).name.replace(/[^\w.\- ]+/g, "_");
       fileName = safeName;
       fileSize = buffer.length;
-      mimeType = contentCheck.mimeType;
+      mimeType = (file as File).type || "application/octet-stream";
       const storage = await ensureEvidenceStorageReady();
       const uploaded = await storage.upload(buffer, safeName, mimeType, `evidence-adjustment/${workItemId}`);
       storageKey = uploaded.key || null;

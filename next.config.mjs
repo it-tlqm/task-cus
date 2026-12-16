@@ -47,7 +47,6 @@ const nextConfig = {
   // Khai báo file tracing để Next.js copy kèm template khi đóng gói hàm này.
   outputFileTracingIncludes: {
     "/api/monthly-export": ["./public/templates/**"],
-    "/api/reports/official/[code]": ["./public/templates/**"],
   },
   // Gia cố bảo vệ: chống nhúng khung (clickjacking), chặn đoán MIME, giới hạn Referer,
   // CSP chống XSS/chèn tài nguyên lạ và HSTS bắt buộc HTTPS trên production.

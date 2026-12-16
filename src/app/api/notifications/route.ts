@@ -21,9 +21,6 @@ function formatRelativeOrDateTime(d: Date): string {
   return formatVnDate(d);
 }
 
-const SYNC_COOLDOWN_MS = 5 * 60 * 1000;
-const lastAlertSyncByPerson = new Map<string, number>();
-
 export async function GET(req: NextRequest) {
   try {
     const user = await authenticateRequest(req);
@@ -35,20 +32,8 @@ export async function GET(req: NextRequest) {
       return jsonError("Tài khoản chưa được liên kết hồ sơ cán bộ", 400);
     }
 
-    // 1. Đồng bộ cảnh báo vận hành theo cooldown 5 phút/người (tránh chạy 5+ query ghi DB mỗi lần đổi trang)
-    const nowMs = Date.now();
-    const lastSync = lastAlertSyncByPerson.get(user.personId) || 0;
-    const forceSync = req.nextUrl.searchParams.get("sync") === "1";
-    if (forceSync || nowMs - lastSync >= SYNC_COOLDOWN_MS) {
-      lastAlertSyncByPerson.set(user.personId, nowMs);
-      if (lastAlertSyncByPerson.size > 500) {
-        const cutoff = nowMs - SYNC_COOLDOWN_MS;
-        for (const [key, ts] of lastAlertSyncByPerson) {
-          if (ts < cutoff) lastAlertSyncByPerson.delete(key);
-        }
-      }
-      await syncOperationalAlerts(user);
-    }
+    // 1. Tự động đồng bộ các cảnh báo vận hành mới vào PostgreSQL cho cán bộ này
+    await syncOperationalAlerts(user);
 
     const { searchParams } = new URL(req.url);
     const category = searchParams.get("category"); // all, task, approval, deadline, system

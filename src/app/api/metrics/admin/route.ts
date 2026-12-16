@@ -527,10 +527,7 @@ export async function POST(req: NextRequest) {
           requireConfirm: boolOf(data.requireConfirm, false),
           showOnDashboard: boolOf(data.showOnDashboard, false),
           dashboardOrder: intOf(data.dashboardOrder, 0) || 0,
-          allowBackdateDays:
-            data.allowBackdateDays === undefined || data.allowBackdateDays === null || data.allowBackdateDays === ""
-              ? -1
-              : intOf(data.allowBackdateDays, -1) ?? -1,
+          allowBackdateDays: intOf(data.allowBackdateDays, 0) || 0,
           expectDaily: entryPeriod === "DAY" ? boolOf(data.expectDaily, true) : false,
           note: data.note !== undefined ? str(data.note) : undefined,
           sortOrder: intOf(data.sortOrder, 0) || 0,

@@ -39,16 +39,9 @@ interface LeaveRow {
  */
 export default function LeavesPage() {
   const [rows, setRows] = useState<LeaveRow[]>([]);
-  const [leaveBalance, setLeaveBalance] = useState<{
-    year: number;
-    quota: number;
-    usedDays: number;
-    pendingDays: number;
-    remainingDays: number;
-  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("");
-  const { user, canApprove } = usePermissions();
+  const { canApprove } = usePermissions();
 
   const [showModal, setShowModal] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -70,10 +63,7 @@ export default function LeavesPage() {
       if (statusFilter) params.set("status", statusFilter);
       const res = await fetch(`/api/leaves?${params.toString()}`);
       const json = await res.json();
-      if (res.ok) {
-        setRows(json.data || []);
-        if (json.leaveBalance) setLeaveBalance(json.leaveBalance);
-      }
+      if (res.ok) setRows(json.data || []);
       else toast.error(json.error || "Không thể tải danh sách nghỉ");
     } catch (err: any) {
       toast.error("Lỗi kết nối: " + err.message);
@@ -186,40 +176,6 @@ export default function LeavesPage() {
         </button>
       </div>
 
-      {leaveBalance && (
-        <div className="grid grid-cols-3 gap-2">
-          <div className="rounded-xl border border-v5-line bg-v5-surface p-3 shadow-sm">
-            <div className="text-[10px] font-semibold uppercase tracking-wide text-v5-muted">
-              Quỹ phép năm {leaveBalance.year}
-            </div>
-            <div className="mt-1 text-xl font-bold tabular-nums text-v5-ink">
-              {leaveBalance.quota} <span className="text-xs font-normal text-v5-muted">ngày</span>
-            </div>
-          </div>
-          <div className="rounded-xl border border-v5-line bg-v5-surface p-3 shadow-sm">
-            <div className="text-[10px] font-semibold uppercase tracking-wide text-v5-muted">
-              Đã nghỉ phép
-            </div>
-            <div className="mt-1 text-xl font-bold tabular-nums text-v5-accent">
-              {leaveBalance.usedDays} <span className="text-xs font-normal text-v5-muted">ngày</span>
-              {leaveBalance.pendingDays > 0 && (
-                <span className="ml-1 text-[11px] font-medium text-v5-warning">
-                  (+{leaveBalance.pendingDays} chờ duyệt)
-                </span>
-              )}
-            </div>
-          </div>
-          <div className="rounded-xl border border-v5-line bg-v5-surface p-3 shadow-sm">
-            <div className="text-[10px] font-semibold uppercase tracking-wide text-v5-muted">
-              Còn lại
-            </div>
-            <div className="mt-1 text-xl font-bold tabular-nums text-v5-success">
-              {leaveBalance.remainingDays} <span className="text-xs font-normal text-v5-muted">ngày</span>
-            </div>
-          </div>
-        </div>
-      )}
-
       <div className="flex items-center gap-2 bg-v5-surface p-3 rounded-xl border border-v5-line shadow-sm">
         <label className="text-sm text-v5-muted">Trạng thái</label>
         <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}
@@ -257,7 +213,7 @@ export default function LeavesPage() {
                 <span className={`px-2 py-0.5 rounded text-[11px] font-bold shrink-0 ${st.cls}`}>{st.text}</span>
               </div>
               <div className="flex flex-wrap gap-2">
-                {r.status === "PENDING" && canApprove && r.person.id !== user?.personId && (
+                {r.status === "PENDING" && canApprove && (
                   <>
                     <button onClick={() => handleReview(r.id, "APPROVE")} disabled={reviewing}
                       className="h-10 px-4 rounded-lg bg-v5-success text-white text-sm font-semibold disabled:opacity-50">

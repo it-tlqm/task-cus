@@ -1,18 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 
-// Hàng rào tự chứa (không import từ scripts/ vì .vercelignore loại trừ scripts/ khi build).
-const SEED_DB_URL = String(process.env.DATABASE_URL || "").trim();
-if (
-  /ekswvjbpqblssxcdwagi|\.supabase\.co\b|\.supabase\.com\b|pooler\.supabase\./i.test(SEED_DB_URL) &&
-  !process.argv.includes("--confirm-production=TOI_CHAP_NHAN_XOA_PROD")
-) {
-  console.error(
-    "[CHAN AN TOAN] prisma/seed.ts TU CHOI XOA/NAP DEMO LEN CSDL CLOUD/PRODUCTION! Truyen --confirm-production=TOI_CHAP_NHAN_XOA_PROD neu thuc su muon chay."
-  );
-  process.exit(1);
-}
-
 const prisma = new PrismaClient();
 
 async function main() {
@@ -238,20 +226,13 @@ async function main() {
   });
 
   // Assign permissions to roles
-  // SYSTEM_ADMIN chỉ giữ đúng 6 quyền kỹ thuật cố định (ADR-011), KHÔNG gán quyền nghiệp vụ.
-  const systemAdminTechPerms = new Set([
-    "org.manage",
-    "catalog.manage",
-    "audit.view",
-    "system.config",
-    "form.manage",
-    "users.manage",
-  ]);
+  // Quyền nghiệp vụ số liệu chỉ thuộc lãnh đạo/người được cấp; SYSTEM_ADMIN không mặc nhiên có.
+  const metricsBusinessPerms = new Set(["metrics.config", "metrics.entry_all"]);
   for (const permCode of Object.keys(createdPerms)) {
     await prisma.rolePermission.create({
       data: { roleId: roleLeader.id, permissionId: createdPerms[permCode] },
     });
-    if (systemAdminTechPerms.has(permCode)) {
+    if (!metricsBusinessPerms.has(permCode)) {
       await prisma.rolePermission.create({
         data: { roleId: roleAdmin.id, permissionId: createdPerms[permCode] },
       });

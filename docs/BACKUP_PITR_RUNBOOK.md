@@ -66,21 +66,15 @@ powershell -ExecutionPolicy Bypass -File scripts\backup-production.ps1
 - Giữ 30 ngày (`-RetentionDays 60` nếu cần lâu hơn)
 - Mỗi bộ có file `.sha256` chứa mã của cả 2 file
 
-### 3.2 Lên lịch Windows Task Scheduler (tự động 1 lệnh)
-
-Chạy 1 lần để tự đăng ký tác vụ hằng ngày lúc `23:30` (ghi log vào `D:\talung-backups\production\scheduled-backup.log`):
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\setup-daily-backup-task.ps1
-```
+### 3.2 Lên lịch Windows Task Scheduler
 
 | Trường | Giá trị |
 |---|---|
-| TaskName | `Talung-Prod-Daily-Backup` |
 | Trigger | Hằng ngày, 23:30 (giờ Việt Nam) |
-| Action | `powershell.exe` chạy `scripts\backup-production.ps1` |
+| Action | `powershell.exe` |
+| Arguments | `-NoProfile -ExecutionPolicy Bypass -File "D:\thanhnx\OpenCode\talung-integration\scripts\backup-production.ps1"` |
 | Start in | `D:\thanhnx\OpenCode\talung-integration` |
-| Điều kiện | Bật `StartWhenAvailable` (tự chạy bù nếu máy tắt lúc 23:30) |
+| Điều kiện | Chỉ chạy khi máy bật; bật "Run task as soon as possible after a scheduled start is missed" |
 
 Máy vận hành phải đang đăng nhập `sbc` (token bảo vệ bằng DPAPI, không lưu trong repo).
 
@@ -114,17 +108,14 @@ sbc backups restore --project-ref ekswvjbpqblssxcdwagi --timestamp "2026-11-01T1
 > 2. Chụp một bản logical mới trước khi restore.
 > 3. Thông báo người dùng ngừng nhập liệu trong thời gian phục hồi.
 
-### 4.2 Phục hồi từ file logical (dùng `scripts/restore-production.ps1`)
+### 4.2 Phục hồi từ file logical
 
-> **Lưu ý FK vòng:** `pg_dump` cảnh báo vòng tham chiếu trên `org_units`, `plan_items`, `personal_work_items`, `tasks`. Script `scripts/restore-production.ps1` tự xác minh SHA-256 và tự bọc `SET session_replication_role = 'replica';` khi nạp dữ liệu để tránh lỗi khóa ngoại.
+1. Tạo database đích riêng (không restore trực tiếp đè Production khi chưa diễn tập).
+2. Nạp file (schema trước, data sau):
 
-1. Kiểm chứng SHA-256 (chế độ dry-run, không ghi DB):
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\restore-production.ps1
-```
-2. Nạp vào database đích riêng (KHÔNG nạp đè Production khi chưa diễn tập):
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\restore-production.ps1 -Timestamp <timestamp> -Apply -TargetDbUrl "<connection-string-db-dich>"
+psql "<connection-string-db-dich>" -f D:\talung-backups\production\talung_prod_<timestamp>_schema.sql
+psql "<connection-string-db-dich>" -f D:\talung-backups\production\talung_prod_<timestamp>_data.sql
 ```
 
 3. Kiểm tra số dòng các bảng nghiệp vụ chính:

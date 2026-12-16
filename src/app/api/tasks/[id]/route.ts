@@ -380,7 +380,6 @@ export async function PATCH(
       assigneeIds,
       cancelReason,
       notes,
-      approvalNotes,
       qualityPercent,
     } = body;
 
@@ -518,8 +517,7 @@ export async function PATCH(
 
     // YC-09: quyết định nghiệm thu / trả lại qua ApprovalCase chung (không ghi tắt).
     if (status === "COMPLETED" || status === "DONE") {
-      const approveReason = (notes || approvalNotes || "").trim() || null;
-      return decideTaskResult("AGREE", approveReason, null);
+      return decideTaskResult("AGREE", notes || null, null);
     }
     if (currentTask.status === "WAITING_REVIEW" && status === "IN_PROGRESS") {
       // E8-A: trả lại phải có ghi chú/lý do rõ ràng; KHÔNG tự sinh lý do thay người quyết định.
@@ -748,18 +746,7 @@ export async function PATCH(
       : undefined;
 
     // YC-03.7: nhiệm vụ đã nghiệm thu/khóa thì nội dung bị đóng băng — chỉ đổi trạng thái theo quy trình
-    const contentFields = [
-      "title",
-      "description",
-      "priority",
-      "currentDeadline",
-      "expectedResultText",
-      "ownerId",
-      "assignees",
-      "sourceKind",
-      "sourceRefId",
-      "assignedQty",
-    ];
+    const contentFields = ["title", "description", "priority", "currentDeadline", "expectedResultText", "ownerId", "assignees"];
     const touchesContent = changedFields.some((f) => contentFields.includes(f));
     const onlyStatusChange = status !== undefined && !touchesContent;
     // Đã trình duyệt: khóa nội dung cho đến khi lãnh đạo quyết định (tránh sửa lén hồ sơ đang xem).

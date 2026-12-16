@@ -1,42 +1,12 @@
 import { prisma } from "./db";
 
 const DAY_MS = 86_400_000;
-const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
-
-/** Ranh giới đầu/cuối tháng chính xác theo giờ Việt Nam (UTC+7), độc lập với TZ máy chủ. */
-function vietnamMonthBounds(year: number, month: number): { start: Date; end: Date } {
-  return {
-    start: new Date(Date.UTC(year, month - 1, 1, -7, 0, 0, 0)),
-    end: new Date(Date.UTC(year, month, 0, 16, 59, 59, 999)),
-  };
-}
-
-/** Xác định (năm, tháng) theo giờ Việt Nam của một mốc thời gian. */
-function vietnamYearMonth(value: Date | string): { year: number; month: number } {
-  const shifted = new Date(new Date(value).getTime() + VN_OFFSET_MS);
-  return { year: shifted.getUTCFullYear(), month: shifted.getUTCMonth() + 1 };
-}
-
-/** Tải tập ID dòng KQ tháng đã được sửa tay qua PATCH để đồng bộ không ghi đè. */
-async function loadManuallyEditedResultIds(ids: string[]): Promise<Set<string>> {
-  if (!ids.length) return new Set();
-  const rows = await prisma.auditEvent.findMany({
-    where: {
-      action: "MONTHLY_RESULT_UPDATE",
-      resourceType: "MonthlyWorkResult",
-      resourceId: { in: ids },
-    },
-    select: { resourceId: true },
-    distinct: ["resourceId"],
-  });
-  return new Set(rows.map((r) => r.resourceId).filter((id): id is string => Boolean(id)));
-}
 
 /**
  * Đồng bộ nhiệm vụ trong tháng vào KQ tháng.
  * - Lấy cả việc được giao và việc tự tạo (mọi nhiệm vụ của người dùng trong tháng).
- * - Quy tắc #14: nhiệm vụ có hạn tháng nào gắn về tháng hạn đó để tránh đếm trùng khi xong sang tháng sau.
- * - Bảo toàn dòng đã chỉnh sửa thủ công (MONTHLY_RESULT_UPDATE) và các dòng thủ công không gắn nhiệm vụ.
+ * - Việc không khai báo số lượng được tính mặc định 1 việc; hoàn thành thì ghi 1.
+ * - Không ghi đè các dòng KQ tháng thủ công không gắn nhiệm vụ.
  * - Chạy lại nhiều lần vẫn idempotent.
  */
 export async function syncMonthlyResultsFromTasks(
@@ -44,7 +14,8 @@ export async function syncMonthlyResultsFromTasks(
   year: number,
   month: number
 ): Promise<{ processed: number }> {
-  const { start, end } = vietnamMonthBounds(year, month);
+  const start = new Date(year, month - 1, 1, 0, 0, 0, 0);
+  const end = new Date(year, month, 0, 23, 59, 59, 999);
 
   const tasks = await prisma.task.findMany({
     where: {
@@ -74,20 +45,6 @@ export async function syncMonthlyResultsFromTasks(
           quantityUnit: true,
           factorSnapshot: true,
           productItemId: true,
-          catalogEntry: {
-            select: {
-              convertFactor: true,
-              defaultProductItemId: true,
-              defaultProduct: {
-                select: {
-                  id: true,
-                  convertFactor: true,
-                  status: true,
-                  version: { select: { status: true } },
-                },
-              },
-            },
-          },
           linkedProducts: {
             select: {
               productItemId: true,
@@ -120,67 +77,19 @@ export async function syncMonthlyResultsFromTasks(
     reworkGroups.map((row) => [row.taskId, row._count._all])
   );
 
-  // Kiểm tra trước các dòng hiện có của cán bộ để tránh ghi đè chỉnh sửa thủ công.
-  const existingTaskRows = tasks.length
-    ? await prisma.monthlyWorkResult.findMany({
-        where: { personId, periodYear: { in: [year - 1, year, year + 1] } },
-        select: { id: true },
-      })
-    : [];
-  const manualTaskIds = await loadManuallyEditedResultIds(existingTaskRows.map((r) => r.id));
-
   for (const task of tasks) {
-    // Quy tắc #14 (tất định): nếu có hạn xử lý, nhiệm vụ thuộc tháng của hạn (không phụ thuộc tháng nào được xem trước).
-    if (task.currentDeadline) {
-      const dueYm = vietnamYearMonth(task.currentDeadline);
-      if (dueYm.year !== year || dueYm.month !== month) {
-        continue;
-      }
-    }
     // Nguồn sản phẩm: ưu tiên QĐ1277 trực tiếp trên nhiệm vụ, sau đó đến
     // đầu việc kế hoạch / liên kết sản phẩm (trường hợp nhiệm vụ có cả TX và QĐ1277).
     const linkedProduct =
       task.workItem?.linkedProducts.find((p) => p.reviewState === "CONFIRMED") ||
       task.workItem?.linkedProducts[0] ||
       null;
-    // Ánh xạ mặc định từ Danh mục TX -> Sản phẩm QĐ1277 (chỉ dùng khi đã cấu hình & sản phẩm đang ACTIVE).
-    let txDefaultProduct: { id: string; convertFactor: number | null } | null = null;
-    const wiDefault = task.workItem?.catalogEntry?.defaultProduct;
-    if (wiDefault && wiDefault.status === "ACTIVE" && wiDefault.version?.status === "ACTIVE") {
-      txDefaultProduct = { id: wiDefault.id, convertFactor: wiDefault.convertFactor ?? null };
-    } else if (task.sourceKind === "TX_CATALOG" && task.sourceRefId) {
-      const txEntry = await prisma.workCatalogEntry.findUnique({
-        where: { id: task.sourceRefId },
-        select: {
-          defaultProduct: {
-            select: {
-              id: true,
-              convertFactor: true,
-              status: true,
-              version: { select: { status: true } },
-            },
-          },
-        },
-      });
-      if (
-        txEntry?.defaultProduct &&
-        txEntry.defaultProduct.status === "ACTIVE" &&
-        txEntry.defaultProduct.version?.status === "ACTIVE"
-      ) {
-        txDefaultProduct = {
-          id: txEntry.defaultProduct.id,
-          convertFactor: txEntry.defaultProduct.convertFactor ?? null,
-        };
-      }
-    }
-
     const productItemId =
       (task.sourceKind === "QD1277_PRODUCT" && task.sourceRefId
         ? task.sourceRefId
         : null) ||
       task.workItem?.productItemId ||
       linkedProduct?.productItemId ||
-      txDefaultProduct?.id ||
       null;
 
     let factor =
@@ -188,7 +97,6 @@ export async function syncMonthlyResultsFromTasks(
       task.workItem?.factorSnapshot ??
       linkedProduct?.factorSnapshot ??
       linkedProduct?.productItem?.convertFactor ??
-      txDefaultProduct?.convertFactor ??
       null;
     if (factor === null || factor === undefined) {
       if (productItemId) {
@@ -232,19 +140,15 @@ export async function syncMonthlyResultsFromTasks(
           ...(task.workItemId ? [{ workItemId: task.workItemId }] : []),
         ],
       },
-      select: { id: true, productItemId: true, factorSnapshot: true },
+      select: { id: true },
     });
 
-    // KHÔNG bịa số lượng giao = 1 khi nhiệm vụ chưa khai báo số lượng (tuân thủ nguyên tắc QĐ1277: thiếu dữ liệu phải hiện rõ để bổ sung).
-    const assignedQty = task.assignedQty ?? task.workItem?.assignedQty ?? null;
+    // Việc không khai báo số lượng: lấy theo đầu việc kế hoạch, nếu vẫn thiếu thì 1 việc.
+    // Hoàn thành thì ghi 1, chưa hoàn thành thì để trống để không tính vào điểm.
+    const assignedQty = task.assignedQty ?? task.workItem?.assignedQty ?? 1;
     const completedQty =
       task.completedQty ??
-      (assignedQty !== null && (task.status === "COMPLETED" || task.status === "DONE")
-        ? assignedQty
-        : null);
-
-    const effectiveProductId = productItemId ?? existing?.productItemId ?? null;
-    const effectiveFactor = factor ?? existing?.factorSnapshot ?? null;
+      (task.status === "COMPLETED" || task.status === "DONE" ? assignedQty : null);
 
     const data = {
       taskId: task.id,
@@ -254,19 +158,18 @@ export async function syncMonthlyResultsFromTasks(
       completedQty,
       dueDate: task.currentDeadline,
       completedDate: task.completedDate,
-      factorSnapshot: effectiveFactor,
+      factorSnapshot: factor ?? null,
       lateCount: lateDays,
       reworkCount,
-      productItemId: effectiveProductId,
+      productItemId,
       workItemId: task.workItemId,
-      needsReview: effectiveProductId ? false : true,
+      needsReview: false,
       subjectKind: "TASK",
       subjectId: task.id,
       createdById: task.assignedById || task.ownerId,
     };
 
     if (existing) {
-      if (manualTaskIds.has(existing.id)) continue;
       await prisma.monthlyWorkResult.update({
         where: { id: existing.id },
         data,
@@ -315,7 +218,8 @@ export async function syncMonthlyResultsFromWorkItems(
   year: number,
   month: number
 ): Promise<{ processed: number }> {
-  const { start, end } = vietnamMonthBounds(year, month);
+  const start = new Date(year, month - 1, 1, 0, 0, 0, 0);
+  const end = new Date(year, month, 0, 23, 59, 59, 999);
 
   const items = await prisma.personalWorkItem.findMany({
     where: {
@@ -341,57 +245,20 @@ export async function syncMonthlyResultsFromWorkItems(
       productItemId: true,
       catalogEntryId: true,
       product: { select: { convertFactor: true } },
-      catalogEntry: {
-        select: {
-          convertFactor: true,
-          defaultProduct: {
-            select: {
-              id: true,
-              convertFactor: true,
-              status: true,
-              version: { select: { status: true } },
-            },
-          },
-        },
-      },
+      catalogEntry: { select: { convertFactor: true } },
     },
   });
 
-  const existingWiRows = items.length
-    ? await prisma.monthlyWorkResult.findMany({
-        where: { personId, periodYear: { in: [year - 1, year, year + 1] } },
-        select: { id: true },
-      })
-    : [];
-  const manualWiIds = await loadManuallyEditedResultIds(existingWiRows.map((r) => r.id));
-
   for (const item of items) {
-    if (item.dueDate) {
-      const dueYm = vietnamYearMonth(item.dueDate);
-      if (dueYm.year !== year || dueYm.month !== month) continue;
-    }
-    const defaultMappedProduct =
-      item.catalogEntry?.defaultProduct &&
-      item.catalogEntry.defaultProduct.status === "ACTIVE" &&
-      item.catalogEntry.defaultProduct.version?.status === "ACTIVE"
-        ? item.catalogEntry.defaultProduct
-        : null;
     const catalogFactor =
       item.catalogEntry?.convertFactor == null
         ? null
         : Number(item.catalogEntry.convertFactor);
-    const resolvedProductId = item.productItemId ?? defaultMappedProduct?.id ?? null;
     const factor =
-      item.factorSnapshot ??
-      item.product?.convertFactor ??
-      defaultMappedProduct?.convertFactor ??
-      catalogFactor ??
-      null;
+      item.factorSnapshot ?? item.product?.convertFactor ?? catalogFactor ?? null;
 
-    // KHÔNG bịa số lượng giao = 1 khi đầu việc chưa khai báo số lượng.
-    const assignedQty = item.assignedQty ?? null;
-    const completedQty =
-      item.completedQty ?? (assignedQty !== null && item.completedDate ? assignedQty : null);
+    const assignedQty = item.assignedQty ?? 1;
+    const completedQty = item.completedQty ?? (item.completedDate ? assignedQty : null);
     const lateDays =
       item.completedDate && item.dueDate
         ? Math.max(
@@ -409,11 +276,8 @@ export async function syncMonthlyResultsFromWorkItems(
         personId,
         OR: [{ workItemId: item.id }, { idempotencyKey }],
       },
-      select: { id: true, productItemId: true, factorSnapshot: true },
+      select: { id: true },
     });
-
-    const effectiveProductId = resolvedProductId ?? existing?.productItemId ?? null;
-    const effectiveFactor = factor ?? existing?.factorSnapshot ?? null;
 
     const data = {
       workItemId: item.id,
@@ -423,18 +287,17 @@ export async function syncMonthlyResultsFromWorkItems(
       completedQty,
       dueDate: item.dueDate,
       completedDate: item.completedDate,
-      factorSnapshot: effectiveFactor,
+      factorSnapshot: factor,
       lateCount: lateDays,
       reworkCount: 0,
-      productItemId: effectiveProductId,
-      needsReview: item.reviewState !== "CONFIRMED" || !effectiveProductId,
+      productItemId: item.productItemId,
+      needsReview: item.reviewState !== "CONFIRMED",
       subjectKind: "WORK_ITEM",
       subjectId: item.id,
       createdById: personId,
     };
 
     if (existing) {
-      if (manualWiIds.has(existing.id)) continue;
       await prisma.monthlyWorkResult.update({
         where: { id: existing.id },
         data,
@@ -479,7 +342,8 @@ export async function syncMonthlyResultsFromParticipants(
   year: number,
   month: number
 ): Promise<{ processed: number }> {
-  const { start, end } = vietnamMonthBounds(year, month);
+  const start = new Date(year, month - 1, 1, 0, 0, 0, 0);
+  const end = new Date(year, month, 0, 23, 59, 59, 999);
 
   const parts = await prisma.taskParticipantResult.findMany({
     where: {

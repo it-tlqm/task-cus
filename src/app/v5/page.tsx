@@ -2,7 +2,6 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -28,7 +27,6 @@ import { Button } from "@/components/v5/ui/button";
 import { Progress } from "@/components/v5/ui/progress";
 import { RevenueCharts } from "@/components/v5/RevenueCharts";
 import { RevenueSummaryTable } from "@/components/v5/RevenueSummaryTable";
-import { DashboardOpsStrip, type DashboardOpsPulse } from "@/components/v5/DashboardOpsStrip";
 
 type PeriodKey = "week" | "month" | "year";
 
@@ -95,8 +93,7 @@ interface KpiResponse {
     completionRate: number | null;
     averageProgress: number | null;
   };
-  opsPulse?: DashboardOpsPulse;
-  departmentBreakdown?: Array<{ id: string; name: string; taskCount?: number; totalTasks?: number }>;
+  departmentBreakdown?: Array<{ id: string; name: string; totalTasks: number }>;
   hotAlerts?: Array<{ id: string; code: string; title: string; severity: string; type: string }>;
   selectedPeriod?: { title?: string };
 }
@@ -109,12 +106,6 @@ interface SummaryResponse {
     year?: { label?: string };
   };
   comparison?: { rows?: ComparisonRow[]; anchors?: Record<string, string | number> };
-  dataQuality?: {
-    demoPresent?: boolean;
-    demoEntries?: number;
-    demoBaselines?: number;
-    demoTargets?: number;
-  };
 }
 
 function statusLabel(status?: string) {
@@ -206,14 +197,12 @@ function KpiTile({
   note,
   icon: Icon,
   tone = "accent",
-  href,
 }: {
   label: string;
   value: string;
   note: string;
   icon: React.ElementType;
   tone?: "accent" | "warning" | "danger" | "success";
-  href?: string;
 }) {
   const tones = {
     accent: "bg-v5-accent-soft text-v5-accent",
@@ -221,8 +210,8 @@ function KpiTile({
     danger: "bg-v5-danger-soft text-v5-danger",
     success: "bg-v5-success-soft text-v5-success",
   };
-  const body = (
-    <Card className={cn("p-3 transition-colors", href && "hover:border-v5-accent/40 hover:bg-v5-bg/40")}>
+  return (
+    <Card className="p-3">
       <div className="flex items-start justify-between gap-2">
         <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-v5-muted">{label}</div>
         <div className={`grid h-7 w-7 place-items-center rounded-lg ${tones[tone]}`}>
@@ -230,25 +219,13 @@ function KpiTile({
         </div>
       </div>
       <div className="mt-3 text-2xl font-bold tabular-nums tracking-tight text-v5-ink">{value}</div>
-      <div className="mt-1 flex items-center justify-between gap-1 text-[10px] text-v5-muted">
-        <span>{note}</span>
-        {href && <ArrowUpRight className="h-3 w-3 shrink-0 text-v5-muted" />}
-      </div>
+      <div className="mt-1 text-[10px] text-v5-muted">{note}</div>
     </Card>
   );
-  if (href) {
-    return (
-      <Link href={href} className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-v5-accent rounded-xl">
-        {body}
-      </Link>
-    );
-  }
-  return body;
 }
 
 export default function V5DashboardPage() {
-  const router = useRouter();
-  const { user, loading: userLoading } = usePermissions();
+  const { user } = usePermissions();
   const [period, setPeriod] = useState<PeriodKey>("month");
   const [tab, setTab] = useState<"overview" | "data" | "work" | "report">("overview");
   const [kpi, setKpi] = useState<KpiResponse | null>(null);
@@ -258,7 +235,6 @@ export default function V5DashboardPage() {
   const [refreshing, setRefreshing] = useState(false);
 
   async function load(showSpinner = true) {
-    if (user?.role === "SYSTEM_ADMIN") return;
     if (showSpinner) setLoading(true);
     setRefreshing(true);
     setError(null);
@@ -282,14 +258,9 @@ export default function V5DashboardPage() {
   }
 
   useEffect(() => {
-    if (userLoading) return;
-    if (user?.role === "SYSTEM_ADMIN") {
-      router.replace("/admin");
-      return;
-    }
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [period, userLoading, user?.role]);
+  }, [period]);
 
   const metrics = useMemo(
     () => (summary?.groups || []).flatMap((group) => group.metrics),
@@ -300,15 +271,7 @@ export default function V5DashboardPage() {
     [metrics]
   );
   const revenueValue = revenueMetric?.cols?.[PERIOD_COL[period]] ?? null;
-  const revenueYearValue = revenueMetric?.cols?.year ?? null;
   const comparisonRow = summary?.comparison?.rows?.[0];
-  const revenueTileUsesYearFallback = period === "month" && revenueValue === null && revenueYearValue !== null;
-  const revenueTileValue = revenueTileUsesYearFallback ? revenueYearValue : revenueValue;
-  const btcPercentText =
-    comparisonRow?.btc?.percentText ||
-    (comparisonRow?.btc?.percent != null
-      ? `${comparisonRow.btc.percent.toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%`
-      : null);
   const matchingTarget = revenueMetric?.targets?.find((t) => t.periodType === period.toUpperCase());
   const targetBlock =
     period === "month"
@@ -380,11 +343,7 @@ export default function V5DashboardPage() {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-semibold tracking-tight text-v5-ink">Tổng quan điều hành</h1>
-            {summary?.dataQuality?.demoPresent ? (
-              <Badge variant="warning">Còn dữ liệu mẫu</Badge>
-            ) : (
-              <Badge variant="outline">Dữ liệu thật</Badge>
-            )}
+            <Badge variant="outline">Dữ liệu thật</Badge>
           </div>
           <p className="mt-1 text-sm text-v5-muted">
             {user?.unitName || "Hải quan cửa khẩu Quốc tế Tà Lùng"} · {dataDate} · dữ liệu trực tiếp
@@ -416,9 +375,9 @@ export default function V5DashboardPage() {
         <nav className="flex gap-5">
           {[
             { key: "overview" as const, label: "Tổng quan" },
-            { key: "data" as const, label: "Số liệu thu" },
+            { key: "data" as const, label: "Số liệu" },
             { key: "work" as const, label: "Công việc" },
-            { key: "report" as const, label: "Giao ban tuần" },
+            { key: "report" as const, label: "Báo cáo" },
           ].map((item) => (
             <button
               key={item.key}
@@ -458,51 +417,6 @@ export default function V5DashboardPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiTile
-          label={revenueTileUsesYearFallback ? "Thu NSNN (Lũy kế năm)" : "Thu NSNN"}
-          value={fmtMetricCompact(revenueTileValue, { displayScale: 1, decimals: 0, unitLabel: "đồng" }, { withUnit: false })}
-          note={
-            revenueTileUsesYearFallback
-              ? `Tháng này chưa phát sinh${btcPercentText ? ` · ${btcPercentText.replace(/%$/, "")}% chỉ tiêu BTC` : ""}`
-              : `${PERIOD_LABEL[period]} · số thuế phát sinh`
-          }
-          icon={CircleDollarSign}
-          tone={revenueTileUsesYearFallback ? "accent" : revenueTone}
-          href="/v5/giao-ban"
-        />
-        <KpiTile
-          label="Đang thực hiện"
-          value={String(kpi?.kpis.inProgress ?? 0)}
-          note={`${kpi?.kpis.totalTasks ?? 0} nhiệm vụ trong kỳ`}
-          icon={ClipboardList}
-          tone="accent"
-          href="/tasks?status=IN_PROGRESS"
-        />
-        <KpiTile
-          label="Chờ duyệt / quá hạn"
-          value={String((kpi?.kpis.waitingReview ?? 0) + (kpi?.kpis.overdue ?? 0))}
-          note={`${kpi?.kpis.waitingReview ?? 0} chờ duyệt · ${kpi?.kpis.overdue ?? 0} quá hạn`}
-          icon={CalendarClock}
-          tone={(kpi?.kpis.overdue ?? 0) > 0 ? "danger" : "warning"}
-          href="/approvals"
-        />
-        <KpiTile
-          label="Hoàn thành"
-          value={kpi?.kpis.completionRate === null || kpi?.kpis.completionRate === undefined ? "—" : `${kpi.kpis.completionRate}%`}
-          note={`${kpi?.kpis.completed ?? 0} nhiệm vụ đã xong`}
-          icon={BadgeCheck}
-          tone="success"
-          href="/tasks?status=COMPLETED"
-        />
-      </div>
-
-      <DashboardOpsStrip
-        pulse={kpi?.opsPulse}
-        user={user}
-        inProgressTasks={kpi?.kpis.inProgress ?? 0}
-      />
-
       <div id="v5-data" className="scroll-mt-16">
         <div data-tour="dashboard-summary">
           <RevenueSummaryTable
@@ -511,13 +425,43 @@ export default function V5DashboardPage() {
             latestDate={revenueMetric?.latestDate}
             period={period}
             periodLabel={PERIOD_LABEL[period]}
-            demoPresent={Boolean(summary?.dataQuality?.demoPresent)}
             onSaved={() => load(false)}
           />
         </div>
         <div className="mt-3">
           <RevenueCharts metrics={metrics} comparison={summary?.comparison} />
         </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+        <KpiTile
+          label="Thu NSNN"
+          value={fmtMetricCompact(revenueValue, { displayScale: 1, decimals: 0, unitLabel: "đồng" }, { withUnit: false })}
+          note={`${PERIOD_LABEL[period]} · số thuế phát sinh`}
+          icon={CircleDollarSign}
+          tone={revenueTone}
+        />
+        <KpiTile
+          label="Đang thực hiện"
+          value={String(kpi?.kpis.inProgress ?? 0)}
+          note={`${kpi?.kpis.totalTasks ?? 0} nhiệm vụ trong kỳ`}
+          icon={ClipboardList}
+          tone="accent"
+        />
+        <KpiTile
+          label="Chờ duyệt / quá hạn"
+          value={String((kpi?.kpis.waitingReview ?? 0) + (kpi?.kpis.overdue ?? 0))}
+          note={`${kpi?.kpis.waitingReview ?? 0} chờ duyệt · ${kpi?.kpis.overdue ?? 0} quá hạn`}
+          icon={CalendarClock}
+          tone="warning"
+        />
+        <KpiTile
+          label="Hoàn thành"
+          value={kpi?.kpis.completionRate === null || kpi?.kpis.completionRate === undefined ? "—" : `${kpi.kpis.completionRate}%`}
+          note={`${kpi?.kpis.completed ?? 0} nhiệm vụ đã xong`}
+          icon={BadgeCheck}
+          tone="success"
+        />
       </div>
 
       <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-12">
@@ -530,94 +474,57 @@ export default function V5DashboardPage() {
                     <CircleDollarSign className="h-4 w-4" />
                   </span>
                   <div>
-                    <h2 className="text-sm font-semibold text-v5-ink">
-                      {revenueTileUsesYearFallback ? "Thu NSNN — Lũy kế năm" : "Thu NSNN"}
-                    </h2>
-                    <p className="text-[10px] text-v5-muted">
-                      {revenueTileUsesYearFallback
-                        ? "Tháng này chưa phát sinh · hiển thị lũy kế năm"
-                        : `${PERIOD_LABEL[period]} · số thuế phát sinh`}
-                    </p>
+                    <h2 className="text-sm font-semibold text-v5-ink">Thu NSNN</h2>
+                    <p className="text-[10px] text-v5-muted">{PERIOD_LABEL[period]} · số thuế phát sinh</p>
                   </div>
                 </div>
                 <div className="mt-4 text-[40px] font-bold leading-none tracking-[-0.04em] tabular-nums text-v5-ink">
-                  {fmtMetricCompact(revenueTileValue, { displayScale: 1, decimals: 0, unitLabel: "đồng" }, { withUnit: false })}
+                  {fmtMetricCompact(revenueValue, { displayScale: 1, decimals: 0, unitLabel: "đồng" }, { withUnit: false })}
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-v5-muted">
-                  {revenueTileUsesYearFallback ? (
-                    <>
-                      <span className="font-semibold text-v5-accent">
-                        {btcPercentText ? `${btcPercentText.replace(/%$/, "")}%` : "—"}
-                      </span>
-                      <span>so với chỉ tiêu BTC</span>
-                      <Badge variant="outline">Lũy kế năm</Badge>
-                      <span className="text-v5-line">·</span>
-                      <span>
-                        Chỉ tiêu BTC:{" "}
-                        <b className="font-semibold text-v5-ink">
-                          {comparisonRow?.btc?.targetValue != null
-                            ? fmtMetricCompact(comparisonRow.btc.targetValue, { displayScale: 1, decimals: 0, unitLabel: "đồng" }, { withUnit: false })
-                            : "—"}
-                        </b>
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span className={`font-semibold ${revenuePercentTone}`}>
-                        {displayPercent === null
-                          ? revenueTarget === null
-                            ? "Chưa có chỉ tiêu"
-                            : "Chưa tính %"
-                          : `${displayPercent.toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%`}
-                      </span>
-                      {displayPercent !== null && <span>so với chỉ tiêu</span>}
-                      <Badge variant={revenueTone === "success" ? "success" : revenueTone === "warning" ? "warning" : "danger"}>
-                        {revenueBadgeLabel}
-                      </Badge>
-                      <span className="text-v5-line">·</span>
-                      <span>
-                        {revenueTargetLabel}:{" "}
-                        <b className="font-semibold text-v5-ink">
-                          {revenueTarget !== null
-                            ? fmtMetricCompact(revenueTarget, { displayScale: 1, decimals: 0, unitLabel: "đồng" }, { withUnit: false })
-                            : "—"}
-                        </b>
-                      </span>
-                    </>
-                  )}
+                  <span className={`font-semibold ${revenuePercentTone}`}>
+                    {displayPercent === null
+                      ? revenueTarget === null
+                        ? "Chưa có chỉ tiêu"
+                        : "Chưa tính %"
+                      : `${displayPercent.toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%`}
+                  </span>
+                  {displayPercent !== null && <span>so với chỉ tiêu</span>}
+                  <Badge variant={revenueTone === "success" ? "success" : revenueTone === "warning" ? "warning" : "danger"}>
+                    {revenueBadgeLabel}
+                  </Badge>
+                  <span className="text-v5-line">·</span>
+                  <span>
+                    {revenueTargetLabel}:{" "}
+                    <b className="font-semibold text-v5-ink">
+                      {revenueTarget !== null
+                        ? fmtMetricCompact(revenueTarget, { displayScale: 1, decimals: 0, unitLabel: "đồng" }, { withUnit: false })
+                        : "—"}
+                    </b>
+                  </span>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => window.dispatchEvent(new Event("v5:open-anchors"))}
-                >
-                  <Pencil className="h-3.5 w-3.5" /> Nhập lũy kế
-                </Button>
-                <Button variant="outline" size="sm" asChild>
-                  <Link href="/v5/giao-ban">
-                    Chi tiết <ArrowUpRight className="h-3.5 w-3.5" />
-                  </Link>
-                </Button>
-              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => window.dispatchEvent(new Event("v5:open-anchors"))}
+              >
+                <Pencil className="h-3.5 w-3.5" /> Nhập lũy kế
+              </Button>
+              <Button variant="outline" size="sm" asChild>
+                <Link href="/v5/giao-ban">
+                  Chi tiết <ArrowUpRight className="h-3.5 w-3.5" />
+                </Link>
+              </Button>
             </div>
           </div>
           <div className="grid grid-cols-2 divide-x divide-v5-line/70 sm:grid-cols-4">
-            {(revenueTileUsesYearFallback
-              ? [
-                  { label: "Lũy kế năm", value: revenueYearValue },
-                  { label: comparisonRow?.prevMonth?.label || "Tháng trước", value: comparisonRow?.prevMonth?.value ?? null },
-                  { label: "Chỉ tiêu BTC", value: comparisonRow?.btc?.targetValue ?? null },
-                  { label: "Chỉ tiêu UBND", value: comparisonRow?.ubnd?.targetValue ?? null },
-                ]
-              : [
-                  { label: "Kỳ này", value: revenueValue },
-                  { label: comparisonRow?.prevMonth?.label || "Tháng trước", value: comparisonRow?.prevMonth?.value ?? null },
-                  { label: comparisonRow?.samePeriodLastYear?.label || "Cùng kỳ", value: comparisonRow?.samePeriodLastYear?.value ?? null },
-                  { label: revenueTargetLabel, value: revenueTarget },
-                ]
-            ).map((item) => (
+            {[
+              { label: "Kỳ này", value: revenueValue },
+              { label: comparisonRow?.prevMonth?.label || "Tháng trước", value: comparisonRow?.prevMonth?.value ?? null },
+              { label: comparisonRow?.samePeriodLastYear?.label || "Cùng kỳ", value: comparisonRow?.samePeriodLastYear?.value ?? null },
+              { label: revenueTargetLabel, value: revenueTarget },
+            ].map((item) => (
               <div key={item.label} className="px-4 py-3">
                 <div className="text-[9px] font-semibold uppercase tracking-wide text-v5-muted">{item.label}</div>
                 <div className="mt-1 truncate text-sm font-semibold tabular-nums text-v5-ink">
@@ -738,32 +645,25 @@ export default function V5DashboardPage() {
             </div>
             <ClipboardList className="h-4 w-4 text-v5-accent" />
           </CardHeader>
-          <CardContent className="space-y-2.5">
-            {(() => {
-              const list = (kpi?.departmentBreakdown || [])
-                .map((d) => ({ id: d.id, name: d.name, count: Number(d.taskCount ?? d.totalTasks ?? 0) }))
-                .sort((a, b) => b.count - a.count)
-                .slice(0, 6);
-              const max = Math.max(...list.map((d) => d.count), 1);
-              return list.map((dept) => (
-                <Link
-                  key={dept.id}
-                  href={`/tasks?unitId=${dept.id}`}
-                  className="block rounded-lg px-2 py-1.5 -mx-2 transition-colors hover:bg-v5-bg"
-                >
-                  <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
-                    <span className="truncate text-v5-ink">{dept.name}</span>
-                    <span className="font-semibold tabular-nums text-v5-muted">{dept.count}</span>
+          <CardContent className="space-y-3">
+            {(kpi?.departmentBreakdown || [])
+              .slice()
+              .sort((a, b) => b.totalTasks - a.totalTasks)
+              .slice(0, 6)
+              .map((dept) => {
+                const max = Math.max(...(kpi?.departmentBreakdown || []).map((d) => d.totalTasks), 1);
+                return (
+                  <div key={dept.id}>
+                    <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="truncate text-v5-ink">{dept.name}</span>
+                      <span className="font-semibold tabular-nums text-v5-muted">{dept.totalTasks}</span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-v5-line/60">
+                      <div className="h-full rounded-full bg-v5-accent/70" style={{ width: `${(dept.totalTasks / max) * 100}%` }} />
+                    </div>
                   </div>
-                  <div className="h-1.5 overflow-hidden rounded-full bg-v5-line/60">
-                    <div
-                      className="h-full rounded-full bg-v5-accent/70"
-                      style={{ width: `${Math.min(100, Math.round((dept.count / max) * 100))}%` }}
-                    />
-                  </div>
-                </Link>
-              ));
-            })()}
+                );
+              })}
           </CardContent>
         </Card>
       </div>

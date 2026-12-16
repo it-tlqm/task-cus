@@ -324,9 +324,6 @@ export async function DELETE(req: NextRequest) {
         return jsonError("Không thể thu hồi Quản trị hệ thống cuối cùng.", 409);
       }
     }
-    if (grant.role.code === "UNIT_LEADER" && user.role !== "UNIT_LEADER" && !isSystemAdmin(user)) {
-      return jsonError("Chỉ Lãnh đạo đơn vị hoặc Quản trị hệ thống mới được thu hồi vai trò Lãnh đạo đơn vị.", 403);
-    }
 
     const updated = await prisma.roleGrant.update({
       where: { id: grantId },
@@ -374,10 +371,7 @@ export async function PATCH(req: NextRequest) {
       return jsonError("Thiếu vai trò hoặc danh sách quyền.", 400);
     }
     if (roleCode === "SYSTEM_ADMIN") {
-      return jsonError(
-        "Vai trò Quản trị kỹ thuật chỉ giữ 6 quyền hệ thống cố định và không được gán quyền nghiệp vụ.",
-        400
-      );
+      return jsonError("Vai trò Quản trị hệ thống luôn có toàn quyền và không sửa được.", 400);
     }
 
     const codes = Array.from(

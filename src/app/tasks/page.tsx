@@ -28,7 +28,7 @@ import { CollaboratorPicker } from "@/components/tasks/CollaboratorPicker";
 import { TaskFormModal } from "@/components/tasks/TaskFormModal";
 import WorkSourcePicker from "@/components/work/WorkSourcePicker";
 import TxSourceBadge from "@/components/work/TxSourceBadge";
-import { TaskQuickDrawer } from "@/components/v5/TaskQuickDrawer";
+import { WorkflowGuide } from "@/components/work/WorkflowGuide";
 import { usePermissions } from "@/hooks/usePermissions";
 import { getRoleDisplayName } from "@/lib/unit-info";
 import { formatVnDateTime, vnLocalToUtcIso } from "@/lib/datetime";
@@ -93,8 +93,7 @@ function getOverdueText(isoStr: string) {
 export default function TasksPage() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"ALL" | "IN_PROGRESS" | "WAITING_REVIEW" | "COMPLETED" | "EXTENSIONS" | "OVERDUE">("ALL");
-  const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"ALL" | "IN_PROGRESS" | "WAITING_REVIEW" | "EXTENSIONS" | "OVERDUE">("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedFilterUnit, setSelectedFilterUnit] = useState<string>("ALL");
   // UX: phân trang server + tìm kiếm server (API giới hạn 50/trang)
@@ -232,15 +231,8 @@ export default function TasksPage() {
       if (q) setSearchQuery(q);
       const u = sp.get("unitId");
       if (u) setSelectedFilterUnit(u);
-      const st = (sp.get("status") || "").toUpperCase();
-      if (st === "IN_PROGRESS" || st === "WAITING_REVIEW" || st === "COMPLETED" || st === "OVERDUE") {
-        setActiveTab(st);
-      }
       if (sp.get("new") === "1") setPendingCreateFromQuery(true);
     }
-
-    const onTasksUpdated = () => fetchTasks();
-    window.addEventListener("tasks-updated", onTasksUpdated);
 
     fetch("/api/org-units/tree")
       .then((res) => (res.ok ? res.json() : null))
@@ -269,10 +261,6 @@ export default function TasksPage() {
         if (json?.enabled) setAiEnabled(true);
       })
       .catch(() => {});
-
-    return () => {
-      window.removeEventListener("tasks-updated", onTasksUpdated);
-    };
   }, []);
 
   // Dashboard giao việc dùng chung form này: /tasks?new=1 chỉ mở modal đúng một lần
@@ -463,7 +451,6 @@ export default function TasksPage() {
   const loadedCount = tasks.length;
   const inProgressCount = tasks.filter((t) => t.status === "IN_PROGRESS" || t.status === "NOT_STARTED").length;
   const waitingReviewCount = tasks.filter((t) => t.status === "WAITING_REVIEW").length;
-  const completedCount = tasks.filter((t) => t.status === "COMPLETED" || (t.status as string) === "DONE").length;
   const extCount = tasks.filter((t) => (t.deadlineRequests && t.deadlineRequests.length > 0) || t.hasIssue).length;
   const overdueCount = tasks.filter((t) => t.isOverdue || t.hasIssue).length;
 
@@ -481,7 +468,6 @@ export default function TasksPage() {
     if (activeTab === "ALL") return true;
     if (activeTab === "IN_PROGRESS") return task.status === "IN_PROGRESS" || task.status === "NOT_STARTED";
     if (activeTab === "WAITING_REVIEW") return task.status === "WAITING_REVIEW";
-    if (activeTab === "COMPLETED") return task.status === "COMPLETED" || (task.status as string) === "DONE";
     if (activeTab === "EXTENSIONS") return (task.deadlineRequests && task.deadlineRequests.length > 0) || task.hasIssue;
     if (activeTab === "OVERDUE") return task.isOverdue || task.hasIssue;
     return true;
@@ -542,6 +528,8 @@ export default function TasksPage() {
           }
         />
 
+        <WorkflowGuide current="/tasks" />
+
         {!permissionsLoading && canAssign && !permUser?.unitId && (
           <div className="rounded-lg border border-v5-danger/30 bg-v5-danger-soft px-3 py-2 text-[11px] text-v5-danger">
             Tài khoản chưa được gán bộ phận chính. Liên hệ quản trị tổ chức để cập nhật phân công trước khi giao việc.
@@ -597,7 +585,6 @@ export default function TasksPage() {
               { key: "ALL" as const, label: `Tất cả (${totalCount})` },
               { key: "IN_PROGRESS" as const, label: `Đang thực hiện (${inProgressCount})` },
               { key: "WAITING_REVIEW" as const, label: `Chờ phê duyệt (${waitingReviewCount})` },
-              { key: "COMPLETED" as const, label: `Hoàn thành (${completedCount})` },
               { key: "EXTENSIONS" as const, label: `Xin gia hạn (${extCount})` },
               { key: "OVERDUE" as const, label: `Chậm tiến độ (${overdueCount})` },
             ].map((item) => (
@@ -685,15 +672,11 @@ export default function TasksPage() {
                     return (
                       <tr key={task.id} className="hover:bg-v5-bg transition-fast">
                         <td className="py-3 px-space-md align-top">
-                          <button
-                            type="button"
-                            onClick={() => setDrawerTaskId(task.id)}
-                            className="flex flex-col gap-0.5 text-left group"
-                          >
-                            <span className="font-bold text-v5-accent group-hover:underline">{task.code}</span>
-                            <span className="font-semibold text-v5-ink group-hover:text-v5-accent">{task.title}</span>
+                          <div className="flex flex-col gap-0.5">
+                            <span className="font-bold text-v5-ink">{task.code}</span>
+                            <span className="font-semibold text-v5-ink">{task.title}</span>
                             <span className="text-xs text-v5-muted">{task.description || "Nhiệm vụ trực tiếp"}</span>
-                          </button>
+                          </div>
                         </td>
 
                         <td className="py-3 px-space-sm align-top">
@@ -806,13 +789,6 @@ export default function TasksPage() {
                                 Đôn đốc
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => setDrawerTaskId(task.id)}
-                              className="px-2.5 py-1 rounded border border-v5-line bg-v5-surface text-v5-ink hover:bg-v5-bg text-xs font-semibold active-press"
-                            >
-                              Xem nhanh
-                            </button>
                             <Link
                               href={`/tasks/${task.id}`}
                               className="px-2.5 py-1 rounded bg-v5-bg text-v5-ink hover:bg-v5-bg text-xs font-semibold active-press"
@@ -951,11 +927,6 @@ export default function TasksPage() {
           </div>
         </div>
       )}
-      <TaskQuickDrawer
-        taskId={drawerTaskId}
-        onClose={() => setDrawerTaskId(null)}
-        onUpdated={() => fetchTasks()}
-      />
     </div>
   );
 }

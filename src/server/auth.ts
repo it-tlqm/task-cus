@@ -1,20 +1,7 @@
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
-import { createHash, timingSafeEqual } from "node:crypto";
 import { prisma } from "./db";
 import { NextRequest } from "next/server";
-
-/** Tạo dấu vân tay ngắn từ passwordHash để vô hiệu ngay JWT cũ khi đổi/reset mật khẩu (không cần cột DB mới). */
-export function passwordFingerprint(passwordHash: string): string {
-  return createHash("sha256").update(passwordHash).digest("hex").slice(0, 16);
-}
-
-function safeEqualText(a: string, b: string): boolean {
-  const ba = Buffer.from(a);
-  const bb = Buffer.from(b);
-  if (ba.length !== bb.length) return false;
-  return timingSafeEqual(ba, bb);
-}
 
 const JWT_FALLBACK_SECRET = "talung_cus_work_demo_jwt_secret_2026";
 
@@ -42,10 +29,8 @@ export interface SessionUser {
   scopeType: "OWN" | "ASSIGNED" | "DEPARTMENT" | "SUBTREE" | "ORGANIZATION";
   scopeUnitId?: string | null;
   permissions: string[];
-  /** Tài khoản còn phải đổi mật khẩu (tài khoản quản trị khởi tạo / sau reset) — buộc đổi ở lần đăng nhập kế tiếp. */
+  /** Tài khoản còn phải đổi mật khẩu (tài khoản quản trị khởi tạo) — buộc đổi ở lần đăng nhập kế tiếp. */
   mustChangePassword?: boolean;
-  /** Dấu vân tay ngắn của passwordHash lúc phát hành token (chống tái sử dụng JWT sau đổi/reset mật khẩu). */
-  pwdSig?: string;
 }
 
 export async function hashPassword(plain: string): Promise<string> {
@@ -60,16 +45,16 @@ export function signToken(user: SessionUser, remember: boolean = true): string {
   return jwt.sign(user, requireJwtSecret(), { expiresIn: remember ? "7d" : "8h" });
 }
 
-export function verifyToken(token: string): (SessionUser & { iat?: number }) | null {
+export function verifyToken(token: string): SessionUser | null {
   try {
-    return jwt.verify(token, requireJwtSecret()) as SessionUser & { iat?: number };
+    return jwt.verify(token, requireJwtSecret()) as SessionUser;
   } catch {
     return null;
   }
 }
 
 /** Thứ tự ưu tiên vai trò (cao = quyền rộng hơn). */
-export const ROLE_PRIORITY: Record<string, number> = {
+const ROLE_PRIORITY: Record<string, number> = {
   SYSTEM_ADMIN: 4,
   UNIT_LEADER: 3,
   DEPARTMENT_LEADER: 2,
@@ -162,31 +147,6 @@ export async function authenticateRequest(req: NextRequest): Promise<SessionUser
     return null;
   }
 
-  // Thu hồi phiên tức thì sau đổi/reset mật khẩu (không cần thêm cột DB):
-  // - Token mới mang `pwdSig`: bắt buộc khớp hash mật khẩu hiện tại.
-  // - Token cũ (chưa có `pwdSig`): từ chối nếu tài khoản đã cập nhật sau thời điểm cấp token.
-  const currentPwdSig = passwordFingerprint(account.passwordHash);
-  if (decoded.pwdSig) {
-    if (!safeEqualText(decoded.pwdSig, currentPwdSig)) {
-      return null;
-    }
-  } else if (typeof decoded.iat === "number" && account.updatedAt.getTime() > decoded.iat * 1000 + 2000) {
-    return null;
-  }
-
-  // Bắt buộc đổi mật khẩu theo trạng thái THỰC trong DB (chặn lách bằng JWT cũ không có claim).
-  const mustChangeNow = !!account.mustChangePassword;
-  const reqPath = req.nextUrl?.pathname || "";
-  if (
-    mustChangeNow &&
-    reqPath.startsWith("/api/") &&
-    !reqPath.startsWith("/api/auth/change-password") &&
-    !reqPath.startsWith("/api/auth/logout") &&
-    !reqPath.startsWith("/api/auth/me")
-  ) {
-    return null;
-  }
-
   const primaryAssignment = account.person.assignments[0];
   // Vai trò chính = grant đang hiệu lực có phạm vi rộng nhất (tất định) —
   // DÙNG CHUNG với lúc đăng nhập để giao diện và kiểm tra quyền không lệch nhau.
@@ -211,7 +171,7 @@ export async function authenticateRequest(req: NextRequest): Promise<SessionUser
     username: decoded.username,
     fullName: decoded.fullName,
     personCode: decoded.personCode,
-    mustChangePassword: mustChangeNow,
+    mustChangePassword: decoded.mustChangePassword,
     unitId: primaryAssignment?.unitId,
     unitName: primaryAssignment?.unit?.name,
     positionTitle: primaryAssignment?.position?.title || "Cán bộ công chức",
@@ -225,20 +185,14 @@ export async function authenticateRequest(req: NextRequest): Promise<SessionUser
 }
 
 export async function getAccountWithPermissions(username: string) {
-  const now = new Date();
   const account = await prisma.account.findUnique({
     where: { username },
     include: {
       person: {
         include: {
           assignments: {
-            where: {
-              isPrimary: true,
-              effectiveFrom: { lte: now },
-              OR: [{ effectiveTo: null }, { effectiveTo: { gte: now } }],
-            },
+            where: { isPrimary: true },
             include: { unit: true, position: true },
-            take: 1,
           },
         },
       },
@@ -264,6 +218,7 @@ export async function getAccountWithPermissions(username: string) {
   // V3 — Role hết hạn phải MẤT hiệu lực: chỉ tính các grant đang có hiệu lực
   // (validFrom <= now <= validTo hoặc validTo = null). Trước đây mọi grant
   // đều được cộng quyền kể cả grant đã quá hạn.
+  const now = new Date();
   const activeGrants = account.roleGrants.filter(
     (g) => g.validFrom <= now && (!g.validTo || g.validTo >= now)
   );

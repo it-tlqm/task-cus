@@ -33,12 +33,6 @@ export async function GET(req: NextRequest) {
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    if (user.role === "SYSTEM_ADMIN") {
-      return NextResponse.json(
-        { error: "Quản trị kỹ thuật không có quyền xuất dữ liệu nghiệp vụ đơn vị" },
-        { status: 403 }
-      );
-    }
 
     const { searchParams } = new URL(req.url);
     const templateType = searchParams.get("template") || "legacy"; // "legacy" (Mẫu A) hoặc "detailed" (Mẫu B)
@@ -101,34 +95,6 @@ export async function GET(req: NextRequest) {
         { error: "Bạn không có quyền xuất dữ liệu của đơn vị này (Phạm vi bảo vệ)" },
         { status: 403 }
       );
-    }
-
-    // Chống IDOR theo personId: cán bộ mục tiêu phải thuộc đơn vị trong phạm vi được phân công
-    if (targetPersonId && targetPersonId !== user.personId && authorizedUnits !== "ALL") {
-      const inScopePerson = await prisma.person.findFirst({
-        where: {
-          id: targetPersonId,
-          assignments: { some: { unitId: { in: authorizedUnits } } },
-        },
-        select: { id: true },
-      });
-      if (!inScopePerson) {
-        await recordAuditEvent({
-          actorId: user.id,
-          action: "IDOR_ATTEMPT_BLOCKED",
-          resourceType: "Report",
-          resourceId: targetPersonId,
-          newData: {
-            reason: "Cố tình xuất báo cáo cá nhân của cán bộ ngoài đơn vị được phân công",
-            targetPersonId,
-            authorizedUnits,
-          },
-        });
-        return NextResponse.json(
-          { error: "Bạn không có quyền xuất dữ liệu của cán bộ ngoài đơn vị phụ trách" },
-          { status: 403 }
-        );
-      }
     }
 
     // Xác định bộ phận cần xuất
@@ -357,7 +323,9 @@ export async function GET(req: NextRequest) {
       distinctTasks = Array.from(distinctPlanTaskMap.values());
 
       if (isPersonalScope && targetPersonId) {
-        planWorkItems = planWorkItems.filter((w: any) => w.personId === targetPersonId);
+        planWorkItems = planWorkItems.filter(
+          (w: any) => w.personId === targetPersonId || (targetOfficer && w.person?.fullName === targetOfficer.fullName)
+        );
         distinctTasks = distinctTasks.filter(
           (t: any) => t.ownerId === targetPersonId || t.assignees.some((a: any) => a.personId === targetPersonId)
         );
@@ -425,18 +393,10 @@ export async function GET(req: NextRequest) {
       }
       distinctTasks = Array.from(distinctTaskMap.values());
 
-      const scopedUnitIds = requestedUnitId
-        ? [requestedUnitId]
-        : authorizedUnits === "ALL"
-          ? null
-          : authorizedUnits;
       workItems = await prisma.personalWorkItem.findMany({
         where: {
           ...(period ? { periodId: period.id } : {}),
           ...(targetPersonId ? { personId: targetPersonId } : {}),
-          ...(scopedUnitIds
-            ? { person: { assignments: { some: { unitId: { in: scopedUnitIds } } } } }
-            : {}),
         },
         include: {
           person: true,
@@ -486,11 +446,6 @@ export async function GET(req: NextRequest) {
         })
       : [];
 
-    const leaveScopedUnitIds = requestedUnitId
-      ? [requestedUnitId]
-      : authorizedUnits === "ALL"
-        ? null
-        : authorizedUnits;
     const scheduleLeaves = scheduleRange
       ? await prisma.leaveRequest.findMany({
           where: {
@@ -498,8 +453,8 @@ export async function GET(req: NextRequest) {
             startDate: { lte: scheduleRange.end },
             endDate: { gte: scheduleRange.start },
             ...(isPersonalScope && targetPersonId ? { personId: targetPersonId } : {}),
-            ...(leaveScopedUnitIds
-              ? { person: { assignments: { some: { unitId: { in: leaveScopedUnitIds } } } } }
+            ...(requestedUnitId
+              ? { person: { assignments: { some: { unitId: requestedUnitId } } } }
               : {}),
           },
           include: { person: { select: { fullName: true } } },

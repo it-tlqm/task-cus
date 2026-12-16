@@ -125,7 +125,7 @@ async function loadTaskStats(year: number, quarter: number): Promise<TaskStats> 
     }),
     prisma.task.findMany({
       where: {
-        status: { in: ["DONE", "COMPLETED"] },
+        status: "DONE",
         completedDate: { gte: start, lt: end },
       },
       select,
@@ -162,7 +162,7 @@ async function loadTaskStats(year: number, quarter: number): Promise<TaskStats> 
   }
 
   const incomplete = assignedTasks.filter(
-    (task) => task.status !== "DONE" && task.status !== "COMPLETED" && task.status !== "CANCELED"
+    (task) => task.status !== "DONE" && task.status !== "CANCELED"
   );
 
   const MAX_DETAILS = 15;
@@ -466,9 +466,7 @@ async function loadAssessmentRows(
       month && month.commonCriteriaScore !== null && month.taskResultScore !== null
         ? month.commonCriteriaScore + month.taskResultScore
         : null;
-    // Chỉ in quyết định xếp loại chính thức của cấp có thẩm quyền (CV 2431),
-    // tuyệt đối không lấy tự đề xuất (selfGradeChoice) thay cho finalGrade.
-    const grade = a?.finalGrade || "";
+    const grade = a ? a.finalGrade || a.selfGradeChoice || a.selfGradeSuggestion || "" : "";
     return {
       personId: person.id,
       fullName: person.fullName,

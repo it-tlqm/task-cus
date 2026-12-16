@@ -20,7 +20,6 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
 
 function previousMonth(today: string) {
   const year = Number(today.slice(0, 4));
@@ -35,98 +34,80 @@ export async function GET(req: NextRequest) {
   }
 
   const today = todayInVietnam();
-  const currentYear = Number(today.slice(0, 4));
-  const currentMonth = Number(today.slice(5, 7));
-  const currentDay = Number(today.slice(8, 10));
+  const { year, month } = previousMonth(today);
+  const start = new Date(year, month - 1, 1, 0, 0, 0, 0);
+  const end = new Date(year, month, 0, 23, 59, 59, 999);
   const startedAt = Date.now();
 
-  // Gói 1B: chạy hằng ngày 18:00 giờ VN đồng bộ tháng hiện tại;
-  // từ mùng 1 đến mùng 3 đầu tháng đồng bộ thêm tháng trước để khóa sổ chính xác.
-  const targetMonths: Array<{ year: number; month: number }> = [
-    { year: currentYear, month: currentMonth },
-  ];
-  if (currentDay <= 3) {
-    targetMonths.push(previousMonth(today));
-  }
-
   try {
-    let totalPersons = 0;
+    const monthFilter = {
+      status: { not: "CANCELED" },
+      OR: [
+        { currentDeadline: { gte: start, lte: end } },
+        { completedDate: { gte: start, lte: end } },
+      ],
+    };
+
+    const [owners, participants, workItemOwners] = await Promise.all([
+      prisma.task.findMany({
+        where: monthFilter,
+        select: { ownerId: true },
+        distinct: ["ownerId"],
+      }),
+      prisma.taskParticipantResult.findMany({
+        where: {
+          role: "COLLABORATOR",
+          partStatus: "ACCEPTED",
+          task: monthFilter,
+        },
+        select: { personId: true },
+        distinct: ["personId"],
+      }),
+      prisma.personalWorkItem.findMany({
+        where: {
+          taskId: null,
+          status: { not: "DISCONTINUED" },
+          OR: [
+            { dueDate: { gte: start, lte: end } },
+            { completedDate: { gte: start, lte: end } },
+          ],
+        },
+        select: { personId: true },
+        distinct: ["personId"],
+      }),
+    ]);
+
+    const personIds = Array.from(
+      new Set([
+        ...owners.map((row) => row.ownerId),
+        ...participants.map((row) => row.personId),
+        ...workItemOwners.map((row) => row.personId),
+      ])
+    ).filter(Boolean);
+
     let taskCount = 0;
     let workItemCount = 0;
     let participantCount = 0;
     const failed: string[] = [];
 
-    for (const target of targetMonths) {
-      const { year, month } = target;
-      const start = new Date(Date.UTC(year, month - 1, 1, -7, 0, 0, 0));
-      const end = new Date(Date.UTC(year, month, 0, 16, 59, 59, 999));
-
-      const monthFilter = {
-        status: { not: "CANCELED" },
-        OR: [
-          { currentDeadline: { gte: start, lte: end } },
-          { completedDate: { gte: start, lte: end } },
-        ],
-      };
-
-      const [owners, participants, workItemOwners] = await Promise.all([
-        prisma.task.findMany({
-          where: monthFilter,
-          select: { ownerId: true },
-          distinct: ["ownerId"],
-        }),
-        prisma.taskParticipantResult.findMany({
-          where: {
-            role: "COLLABORATOR",
-            partStatus: "ACCEPTED",
-            task: monthFilter,
-          },
-          select: { personId: true },
-          distinct: ["personId"],
-        }),
-        prisma.personalWorkItem.findMany({
-          where: {
-            taskId: null,
-            status: { not: "DISCONTINUED" },
-            OR: [
-              { dueDate: { gte: start, lte: end } },
-              { completedDate: { gte: start, lte: end } },
-            ],
-          },
-          select: { personId: true },
-          distinct: ["personId"],
-        }),
-      ]);
-
-      const personIds = Array.from(
-        new Set([
-          ...owners.map((row) => row.ownerId),
-          ...participants.map((row) => row.personId),
-          ...workItemOwners.map((row) => row.personId),
-        ])
-      ).filter(Boolean);
-      totalPersons += personIds.length;
-
-      for (const personId of personIds) {
-        try {
-          const tasks = await syncMonthlyResultsFromTasks(personId, year, month);
-          const items = await syncMonthlyResultsFromWorkItems(personId, year, month);
-          const parts = await syncMonthlyResultsFromParticipants(personId, year, month);
-          taskCount += tasks.processed;
-          workItemCount += items.processed;
-          participantCount += parts.processed;
-        } catch (error: any) {
-          failed.push(`${year}-${month}:${personId}`);
-          console.error("[CRON_MONTHLY_SYNC] person failed:", personId, error?.message);
-        }
+    for (const personId of personIds) {
+      try {
+        const tasks = await syncMonthlyResultsFromTasks(personId, year, month);
+        const items = await syncMonthlyResultsFromWorkItems(personId, year, month);
+        const parts = await syncMonthlyResultsFromParticipants(personId, year, month);
+        taskCount += tasks.processed;
+        workItemCount += items.processed;
+        participantCount += parts.processed;
+      } catch (error: any) {
+        failed.push(personId);
+        console.error("[CRON_MONTHLY_SYNC] person failed:", personId, error?.message);
       }
     }
 
     const result = {
-      months: targetMonths,
-      year: currentYear,
-      month: currentMonth,
-      persons: totalPersons,
+      year,
+      month,
+      persons: personIds.length,
       taskCount,
       workItemCount,
       participantCount,

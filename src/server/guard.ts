@@ -32,9 +32,12 @@ export function checkPermission(user: SessionUser, permission: string): boolean 
     return true;
   }
 
-  // 2. SYSTEM_ADMIN: Chỉ giữ đúng 6 quyền quản trị kỹ thuật cố định, KHÔNG được cấp/kế thừa quyền nghiệp vụ
+  // 2. SYSTEM_ADMIN: Chỉ có các quyền quản trị kỹ thuật, KHÔNG mặc nhiên có quyền đọc/sửa nội dung nghiệp vụ nhạy cảm
   if (user.role === "SYSTEM_ADMIN") {
-    return SYSTEM_ADMIN_PERMISSIONS.includes(permission);
+    return (
+      SYSTEM_ADMIN_PERMISSIONS.includes(permission) ||
+      (Array.isArray(user.permissions) && user.permissions.includes(permission))
+    );
   }
 
   // 3. Các vai trò khác: Kiểm tra theo danh sách quyền cụ thể được cấp

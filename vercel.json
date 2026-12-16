@@ -8,7 +8,7 @@
     },
     {
       "path": "/api/cron/monthly-sync",
-      "schedule": "0 11 * * *"
+      "schedule": "0 17 1 * *"
     }
   ]
 }

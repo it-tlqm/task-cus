@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAccountWithPermissions, verifyPassword, signToken, passwordFingerprint } from "@/server/auth";
+import { getAccountWithPermissions, verifyPassword, signToken } from "@/server/auth";
 import { jsonError } from "@/server/guard";
 import { prisma } from "@/server/db";
 import { Prisma } from "@prisma/client";
@@ -203,31 +203,19 @@ export async function POST(req: NextRequest) {
       mustChangePassword: !!account.mustChangePassword,
     };
 
-    const token = signToken(
-      {
-        ...sessionUser,
-        pwdSig: passwordFingerprint(account.passwordHash),
-      },
-      remember !== false
-    );
+    const token = signToken(sessionUser, remember !== false);
 
-    // Record login timestamp + audit event
-    await Promise.all([
-      prisma.account.update({
-        where: { id: account.id },
-        data: { lastLoginAt: new Date() },
-      }),
-      prisma.auditEvent.create({
-        data: {
-          actorId: account.id,
-          action: "LOGIN",
-          resourceType: "Account",
-          resourceId: account.id,
-          ipAddress: clientIp,
-          newData: { username: account.username, usernameNormalized: account.username.toLowerCase(), role: account.role },
-        },
-      }),
-    ]);
+    // Record login audit event
+    await prisma.auditEvent.create({
+      data: {
+        actorId: account.id,
+        action: "LOGIN",
+        resourceType: "Account",
+        resourceId: account.id,
+        ipAddress: clientIp,
+        newData: { username: account.username, usernameNormalized: account.username.toLowerCase(), role: account.role },
+      },
+    });
 
     const response = NextResponse.json({
       success: true,
@@ -238,8 +226,8 @@ export async function POST(req: NextRequest) {
     });
 
     // Set cookie (không "ghi nhớ" thì cookie theo phiên trình duyệt + token 8h)
-    const hostname = req.nextUrl?.hostname || "";
-    const isLocal = hostname === "localhost" || hostname === "127.0.0.1";
+    const host = req.headers.get("host") || "";
+    const isLocal = host.includes("localhost") || host.includes("127.0.0.1");
     const keepLogin = remember !== false;
     response.cookies.set("token", token, {
       httpOnly: true,
@@ -252,6 +240,6 @@ export async function POST(req: NextRequest) {
     return response;
   } catch (error: any) {
     console.error("Login error:", error);
-    return jsonError("Lỗi hệ thống khi đăng nhập. Vui lòng thử lại sau.", 500);
+    return jsonError("Lỗi hệ thống khi đăng nhập: " + error.message, 500);
   }
 }

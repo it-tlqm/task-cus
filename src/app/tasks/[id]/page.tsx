@@ -1137,7 +1137,7 @@ export default function TaskDetailPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           status: "COMPLETED",
-          notes: approvalNotes.trim() || undefined,
+          actualResultText: approvalNotes || "Lãnh đạo đơn vị đã nghiệm thu và phê duyệt kết quả hoàn thành.",
           qualityPercent: approvalQualityPercent ? Number(approvalQualityPercent) : null,
         }),
       });

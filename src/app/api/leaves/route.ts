@@ -5,79 +5,6 @@ import { getAuthorizedUnitIds, jsonError } from "@/server/guard";
 import { advisoryLock } from "@/server/idempotency";
 import { recordAuditEvent } from "@/server/audit";
 import { createNotification } from "@/server/notifications";
-import { getSystemConfigNumber } from "@/server/system-config";
-import { todayInVietnam } from "@/server/work-dates";
-
-const LEAVE_TO_ATTENDANCE_SYMBOL: Record<string, string> = {
-  NGHI_PHEP: "P",
-  NGHI_BU: "P",
-  CONG_TAC: "CT",
-  NGHI_CUOI_TUAN: "OFF",
-};
-
-function inclusiveLeaveDays(start: Date, end: Date): number {
-  const s = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
-  const e = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
-  return Math.max(1, Math.floor((e - s) / 86_400_000) + 1);
-}
-
-/** Gói 1C: Đồng bộ tự động đơn nghỉ đã duyệt vào Bảng chấm công đơn vị gốc (bỏ qua tháng đã khóa). */
-async function syncApprovedLeaveToAttendance(
-  leave: { id: string; personId: string; type: string; startDate: Date; endDate: Date },
-  actorPersonId: string | null
-): Promise<number> {
-  const rootUnit = await prisma.orgUnit.findFirst({ where: { parentId: null }, select: { id: true } });
-  if (!rootUnit) return 0;
-  const symbol = LEAVE_TO_ATTENDANCE_SYMBOL[leave.type] || "P";
-  const tagNote = `[LEAVE:${leave.id}] ${LEAVE_TYPES[leave.type] || leave.type}`;
-
-  const s = new Date(Date.UTC(leave.startDate.getUTCFullYear(), leave.startDate.getUTCMonth(), leave.startDate.getUTCDate()));
-  const e = new Date(Date.UTC(leave.endDate.getUTCFullYear(), leave.endDate.getUTCMonth(), leave.endDate.getUTCDate()));
-  const sheetCache = new Map<string, { id: string; status: string }>();
-  let synced = 0;
-
-  for (let cur = s.getTime(); cur <= e.getTime() && synced < 62; cur += 86_400_000) {
-    const d = new Date(cur);
-    const year = d.getUTCFullYear();
-    const month = d.getUTCMonth() + 1;
-    const key = `${year}-${month}`;
-    let sheet = sheetCache.get(key);
-    if (!sheet) {
-      sheet = await prisma.attendanceSheet.upsert({
-        where: { unitId_month_year: { unitId: rootUnit.id, month, year } },
-        update: {},
-        create: { unitId: rootUnit.id, month, year, createdById: actorPersonId },
-        select: { id: true, status: true },
-      });
-      sheetCache.set(key, sheet);
-    }
-    if (sheet.status === "LOCKED") continue;
-    await prisma.attendanceEntry.upsert({
-      where: { sheetId_personId_date: { sheetId: sheet.id, personId: leave.personId, date: d } },
-      update: { symbol, note: tagNote, markedById: actorPersonId },
-      create: { sheetId: sheet.id, personId: leave.personId, date: d, symbol, note: tagNote, markedById: actorPersonId },
-    });
-    synced += 1;
-  }
-  return synced;
-}
-
-/** Gỡ các ô chấm công được điền tự động bởi đơn nghỉ khi đơn bị thu hồi (chỉ trên tháng chưa khóa). */
-async function removeLeaveFromAttendance(leaveId: string, personId: string): Promise<number> {
-  const openSheets = await prisma.attendanceSheet.findMany({
-    where: { status: { not: "LOCKED" } },
-    select: { id: true },
-  });
-  if (!openSheets.length) return 0;
-  const res = await prisma.attendanceEntry.deleteMany({
-    where: {
-      sheetId: { in: openSheets.map((s) => s.id) },
-      personId,
-      note: { startsWith: `[LEAVE:${leaveId}]` },
-    },
-  });
-  return res.count;
-}
 
 // Đợt B v1: đơn nghỉ phép/bù/công tác/cuối tuần + duyệt theo phạm vi.
 const LEAVE_TYPES: Record<string, string> = {
@@ -136,44 +63,7 @@ export async function GET(req: NextRequest) {
       orderBy: { createdAt: "desc" },
       take: 200,
     });
-    // Gói 1C: Tính quỹ phép năm thực tế của cán bộ đang đăng nhập (cấu hình mặc định 12 ngày/năm)
-    const currentYear = Number(todayInVietnam().slice(0, 4));
-    const yearStart = new Date(Date.UTC(currentYear, 0, 1));
-    const yearEnd = new Date(Date.UTC(currentYear, 11, 31, 23, 59, 59, 999));
-    const [annualQuota, myYearLeaves] = await Promise.all([
-      getSystemConfigNumber("leaves.annualQuota", 12),
-      user.personId
-        ? prisma.leaveRequest.findMany({
-            where: {
-              personId: user.personId,
-              type: "NGHI_PHEP",
-              status: { in: ["APPROVED", "PENDING"] },
-              startDate: { lte: yearEnd },
-              endDate: { gte: yearStart },
-            },
-            select: { startDate: true, endDate: true, status: true },
-          })
-        : Promise.resolve([]),
-    ]);
-    let usedDays = 0;
-    let pendingDays = 0;
-    for (const lv of myYearLeaves) {
-      const days = inclusiveLeaveDays(lv.startDate, lv.endDate);
-      if (lv.status === "APPROVED") usedDays += days;
-      else if (lv.status === "PENDING") pendingDays += days;
-    }
-
-    return NextResponse.json({
-      success: true,
-      data: rows,
-      leaveBalance: {
-        year: currentYear,
-        quota: annualQuota,
-        usedDays,
-        pendingDays,
-        remainingDays: Math.max(0, annualQuota - usedDays),
-      },
-    });
+    return NextResponse.json({ success: true, data: rows });
   } catch (error: any) {
     return jsonError("Lỗi khi tải đơn nghỉ: " + error.message, 500);
   }
@@ -312,9 +202,6 @@ export async function PATCH(req: NextRequest) {
     if (!current) return jsonError("Đơn không tồn tại", 404);
 
     if (action === "APPROVE" || action === "REJECT") {
-      if (current.personId === user.personId) {
-        return jsonError("Bạn không thể tự duyệt đơn nghỉ của chính mình", 403);
-      }
       const ok = await canReview(user, current.personId);
       if (!ok) return jsonError("Chỉ lãnh đạo phụ trách mới được duyệt đơn này", 403);
       if (current.status !== "PENDING") {
@@ -333,18 +220,10 @@ export async function PATCH(req: NextRequest) {
         },
         include: { person: { select: { id: true, fullName: true } }, handoverTo: { select: { id: true, fullName: true } } },
       });
-      let attendanceSyncedDays = 0;
-      if (action === "APPROVE") {
-        try {
-          attendanceSyncedDays = await syncApprovedLeaveToAttendance(updated, user.personId);
-        } catch (syncErr) {
-          console.error("[LEAVE_TO_ATTENDANCE_SYNC]", syncErr);
-        }
-      }
       await recordAuditEvent({
         actorId: user.id, action: action === "APPROVE" ? "LEAVE_APPROVE" : "LEAVE_REJECT",
         resourceType: "LeaveRequest", resourceId: id,
-        oldData: { status: "PENDING" }, newData: { status: updated.status, by: user.fullName, attendanceSyncedDays },
+        oldData: { status: "PENDING" }, newData: { status: updated.status, by: user.fullName },
       });
       try {
         await createNotification({
@@ -353,7 +232,7 @@ export async function PATCH(req: NextRequest) {
           type: action === "APPROVE" ? "LEAVE_APPROVED" : "LEAVE_REJECTED",
           title: action === "APPROVE" ? `Đơn ${LEAVE_TYPES[current.type]} đã được duyệt` : `Đơn ${LEAVE_TYPES[current.type]} bị từ chối`,
           content: action === "APPROVE"
-            ? `${user.fullName} đã duyệt đơn của bạn${attendanceSyncedDays > 0 ? ` và tự động điền ${attendanceSyncedDays} ngày vào bảng chấm công` : ""}.${reviewNotes?.trim() ? ` Ghi chú: ${reviewNotes.trim()}` : ""}`
+            ? `${user.fullName} đã duyệt đơn của bạn.${reviewNotes?.trim() ? ` Ghi chú: ${reviewNotes.trim()}` : ""}`
             : `${user.fullName} chưa đồng ý đơn của bạn. Lý do: ${reviewNotes?.trim()}`,
           tag: action === "APPROVE" ? "ĐÃ DUYỆT" : "TỪ CHỐI",
           tagType: action === "APPROVE" ? "success" : "danger",
@@ -364,44 +243,23 @@ export async function PATCH(req: NextRequest) {
           idempotencyKey: `EVENT_LEAVE_DEC_${id}`,
         });
       } catch {}
-      return NextResponse.json({
-        success: true,
-        attendanceSyncedDays,
-        message:
-          action === "APPROVE"
-            ? attendanceSyncedDays > 0
-              ? `Đã duyệt đơn và tự động điền ${attendanceSyncedDays} ngày vào bảng chấm công!`
-              : "Đã duyệt đơn!"
-            : "Đã từ chối đơn.",
-        data: updated,
-      });
+      return NextResponse.json({ success: true, message: action === "APPROVE" ? "Đã duyệt đơn!" : "Đã từ chối đơn.", data: updated });
     }
 
     if (action === "CANCEL") {
       const isOwner = current.personId === user.personId;
       const isLeader = user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER";
       if (!isOwner && !isLeader) return jsonError("Bạn không có quyền hủy đơn này", 403);
-      if (current.status !== "PENDING" && current.status !== "APPROVED") {
-        return jsonError("Chỉ hủy được đơn đang chờ duyệt hoặc đã duyệt", 400);
-      }
+      if (current.status !== "PENDING") return jsonError("Chỉ hủy được đơn đang chờ duyệt", 400);
       const updated = await prisma.leaveRequest.update({
         where: { id }, data: { status: "CANCELED" },
         include: { person: { select: { id: true, fullName: true } }, handoverTo: { select: { id: true, fullName: true } } },
       });
-      const removedAttendance =
-        current.status === "APPROVED" ? await removeLeaveFromAttendance(id, current.personId) : 0;
       await recordAuditEvent({
         actorId: user.id, action: "LEAVE_CANCEL", resourceType: "LeaveRequest", resourceId: id,
-        oldData: { status: current.status }, newData: { status: "CANCELED", removedAttendance },
+        oldData: { status: "PENDING" }, newData: { status: "CANCELED" },
       });
-      return NextResponse.json({
-        success: true,
-        message:
-          removedAttendance > 0
-            ? `Đã hủy đơn và tự động gỡ ${removedAttendance} ngày trên bảng chấm công.`
-            : "Đã hủy đơn.",
-        data: updated,
-      });
+      return NextResponse.json({ success: true, message: "Đã hủy đơn.", data: updated });
     }
 
     return jsonError("Thao tác không hợp lệ", 400);

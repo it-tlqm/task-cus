@@ -486,114 +486,6 @@ export async function GET(req: NextRequest) {
         };
       });
 
-    // 8. Nhịp điều hành nghiệp vụ nhanh (opsPulse — truy vấn đếm nhẹ song song theo đúng phạm vi quyền)
-    const vnToday = vietnamDayRange();
-    const currentYear = Number(vnToday.date.slice(0, 4));
-    const currentMonth = Number(vnToday.date.slice(5, 7));
-    const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
-    const todayUtcStart = new Date(`${vnToday.date}T00:00:00.000Z`);
-    const todayUtcEnd = new Date(`${vnToday.date}T23:59:59.999Z`);
-
-    const unitFilter =
-      authorizedUnits === "ALL"
-        ? requestedUnitId && requestedUnitId !== "ALL"
-          ? { unitId: requestedUnitId }
-          : {}
-        : { unitId: { in: authorizedUnits } };
-
-    const approvalWhere: any = { status: "OPEN", ...unitFilter };
-    const leaveWhere: any =
-      user.scopeType === "OWN"
-        ? { status: "PENDING", personId: user.personId }
-        : authorizedUnits === "ALL"
-          ? { status: "PENDING" }
-          : {
-              status: "PENDING",
-              person: {
-                assignments: {
-                  some: { unitId: { in: authorizedUnits }, isActive: true },
-                },
-              },
-            };
-    const rosterWhere: any = {
-      date: { gte: todayUtcStart, lte: todayUtcEnd },
-      ...(authorizedUnits === "ALL" ? {} : { unitId: { in: authorizedUnits } }),
-    };
-    const monthlyWhere: any =
-      user.scopeType === "OWN"
-        ? { periodYear: currentYear, periodMonth: currentMonth, personId: user.personId }
-        : authorizedUnits === "ALL"
-          ? { periodYear: currentYear, periodMonth: currentMonth }
-          : {
-              periodYear: currentYear,
-              periodMonth: currentMonth,
-              person: {
-                assignments: {
-                  some: { unitId: { in: authorizedUnits }, isActive: true },
-                },
-              },
-            };
-
-    const [
-      openApprovals,
-      overdueApprovals,
-      pendingLeaves,
-      todayRosterCount,
-      rootUnit,
-      monthlyTotalRows,
-      monthlyUntaggedRows,
-      activeSupervisions,
-    ] = await Promise.all([
-      prisma.approvalCase.count({ where: approvalWhere }),
-      prisma.approvalCase.count({ where: { ...approvalWhere, createdAt: { lt: threeDaysAgo } } }),
-      prisma.leaveRequest.count({ where: leaveWhere }),
-      prisma.dutyRoster.count({ where: rosterWhere }),
-      prisma.orgUnit.findFirst({ where: { parentId: null }, select: { id: true } }),
-      prisma.monthlyWorkResult.count({ where: monthlyWhere }),
-      prisma.monthlyWorkResult.count({ where: { ...monthlyWhere, productItemId: null } }),
-      prisma.personSupervision.count({ where: { status: "CONFIRMED", effectiveTo: null } }),
-    ]);
-
-    let attendanceStatus: "OPEN" | "LOCKED" | "NONE" = "NONE";
-    let attendanceEntriesMonth = 0;
-    let attendanceDisputes = 0;
-    if (rootUnit?.id) {
-      const sheet = await prisma.attendanceSheet.findUnique({
-        where: {
-          unitId_month_year: { unitId: rootUnit.id, month: currentMonth, year: currentYear },
-        },
-        select: { id: true, status: true },
-      });
-      if (sheet) {
-        attendanceStatus = sheet.status === "LOCKED" ? "LOCKED" : "OPEN";
-        const [entryCount, disputeCount] = await Promise.all([
-          prisma.attendanceEntry.count({ where: { sheetId: sheet.id } }),
-          prisma.attendanceConfirmation.count({ where: { sheetId: sheet.id, status: "DISPUTED" } }),
-        ]);
-        attendanceEntriesMonth = entryCount;
-        attendanceDisputes = disputeCount;
-      }
-    }
-
-    const opsPulse = {
-      monthLabel: `T${currentMonth}/${currentYear}`,
-      openApprovals,
-      overdueApprovals,
-      pendingLeaves,
-      todayRosterCount,
-      attendance: {
-        status: attendanceStatus,
-        entriesCount: attendanceEntriesMonth,
-        disputesCount: attendanceDisputes,
-      },
-      monthlyResults: {
-        totalRows: monthlyTotalRows,
-        untaggedRows: monthlyUntaggedRows,
-        taggedRows: Math.max(0, monthlyTotalRows - monthlyUntaggedRows),
-      },
-      activeSupervisions,
-    };
-
     return NextResponse.json({
       success: true,
       selectedPeriod: {
@@ -621,7 +513,6 @@ export async function GET(req: NextRequest) {
         urgentTasksCount,
         urgentReviewCount,
       },
-      opsPulse,
       departmentBreakdown,
       attentionTasks,
       hotAlerts,

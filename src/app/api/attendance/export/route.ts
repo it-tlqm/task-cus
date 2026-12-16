@@ -4,9 +4,6 @@ import { prisma } from "@/server/db";
 import { authenticateRequest } from "@/server/auth";
 import { getAuthorizedUnitIds, jsonError } from "@/server/guard";
 import { getAttendanceExcludedPersonIds } from "@/server/attendance-scope";
-import { todayInVietnam } from "@/server/work-dates";
-
-export const maxDuration = 60;
 
 function isoDate(value: Date | string) {
   return new Date(value).toISOString().slice(0, 10);
@@ -21,38 +18,10 @@ function dayLabel(year: number, month: number, day: number) {
   return ["CN", "T2", "T3", "T4", "T5", "T6", "T7"][d.getDay()];
 }
 
-async function getDutyUnitId(personId: string) {
-  const today = new Date(`${todayInVietnam()}T00:00:00.000Z`);
-  const yesterday = new Date(today.getTime() - 86400000);
-  const handovers = await prisma.attendanceHandover.findMany({
-    where: {
-      OR: [
-        { date: today, fromPersonId: personId },
-        { date: yesterday, toPersonId: personId },
-      ],
-    },
-    select: { unitId: true, date: true },
-    orderBy: { updatedAt: "desc" },
-  });
-  const todayHandover = handovers.find((h) => h.date.getTime() === today.getTime());
-  const unitId = todayHandover?.unitId || handovers[0]?.unitId || null;
-  return unitId ? getRootUnitId(unitId) : null;
-}
-
 async function resolveUnitId(user: any, requested?: string | null) {
   const authorized = await getAuthorizedUnitIds(user);
-  if (user.role === "STAFF") {
-    const dutyUnitId = await getDutyUnitId(user.personId);
-    if (dutyUnitId) return dutyUnitId;
-  }
-  let rootId: string | null = null;
-  if (user.role === "DEPARTMENT_LEADER") {
-    const root = await prisma.orgUnit.findFirst({ where: { parentId: null }, select: { id: true } });
-    rootId = root?.id || null;
-  }
-  const unitId = requested || rootId || user.unitId || (authorized === "ALL" ? "" : authorized[0]);
+  const unitId = requested || user.unitId || (authorized === "ALL" ? "" : authorized[0]);
   if (!unitId) return null;
-  if (rootId && unitId === rootId) return unitId;
   if (authorized !== "ALL" && !authorized.includes(unitId)) return null;
   return unitId;
 }
@@ -73,27 +42,15 @@ async function getUnitScope(unitId: string) {
   return { ids, isRoot: !!current && !current.parentId };
 }
 
-async function getRootUnitId(unitId: string) {
-  const units = await prisma.orgUnit.findMany({ select: { id: true, parentId: true } });
-  let current = units.find((unit) => unit.id === unitId);
-  if (!current) return unitId;
-  while (current.parentId) {
-    const parent = units.find((unit) => unit.id === current!.parentId);
-    if (!parent) break;
-    current = parent;
-  }
-  return current.id;
-}
-
 export async function GET(req: NextRequest) {
   try {
     const user = await authenticateRequest(req);
     if (!user) return jsonError("Yêu cầu đăng nhập", 401);
 
     const { searchParams } = new URL(req.url);
-    const todayVn = todayInVietnam();
-    const month = Number(searchParams.get("month") || todayVn.slice(5, 7));
-    const year = Number(searchParams.get("year") || todayVn.slice(0, 4));
+    const now = new Date();
+    const month = Number(searchParams.get("month") || now.getMonth() + 1);
+    const year = Number(searchParams.get("year") || now.getFullYear());
     if (month < 1 || month > 12 || year < 2000 || year > 2100) {
       return jsonError("Tháng/năm không hợp lệ", 400);
     }
@@ -102,9 +59,7 @@ export async function GET(req: NextRequest) {
     if (!unitId) return jsonError("Không xác định được đơn vị hoặc không có quyền", 403);
 
     const scope = await getUnitScope(unitId);
-    const rootUnitId = await getRootUnitId(unitId);
-    const rootScope = await getUnitScope(rootUnitId);
-    const [unit, peopleRaw, sheets] = await Promise.all([
+    const [unit, peopleRaw, sheet] = await Promise.all([
       prisma.orgUnit.findUnique({ where: { id: unitId }, select: { name: true } }),
       prisma.person.findMany({
         where: scope.isRoot
@@ -121,10 +76,7 @@ export async function GET(req: NextRequest) {
         },
         orderBy: { fullName: "asc" },
       }),
-      prisma.attendanceSheet.findMany({
-        where: { unitId: { in: rootScope.ids }, month, year },
-        select: { id: true },
-      }),
+      prisma.attendanceSheet.findUnique({ where: { unitId_month_year: { unitId, month, year } } }),
     ]);
 
     const excludedIds = await getAttendanceExcludedPersonIds(peopleRaw.map((person) => person.id));
@@ -137,33 +89,21 @@ export async function GET(req: NextRequest) {
         return a.fullName.localeCompare(b.fullName, "vi");
       });
 
-    const sheetIds = sheets.map((s) => s.id);
-    const [rawEntries, rawGrades] = sheetIds.length
+    const [entries, grades] = sheet
       ? await Promise.all([
           prisma.attendanceEntry.findMany({
-            where: { sheetId: { in: sheetIds } },
-            select: { personId: true, date: true, symbol: true, updatedAt: true },
+            where: { sheetId: sheet.id },
+            select: { personId: true, date: true, symbol: true },
           }),
           prisma.attendanceGrade.findMany({
-            where: { sheetId: { in: sheetIds } },
-            select: { personId: true, grade: true, reason: true, updatedAt: true },
+            where: { sheetId: sheet.id },
+            select: { personId: true, grade: true, reason: true },
           }),
         ])
       : [[], []];
 
-    const entryLatest = new Map<string, (typeof rawEntries)[number]>();
-    for (const entry of rawEntries) {
-      const k = `${entry.personId}|${isoDate(entry.date)}`;
-      const cur = entryLatest.get(k);
-      if (!cur || entry.updatedAt > cur.updatedAt) entryLatest.set(k, entry);
-    }
-    const entryMap = new Map(Array.from(entryLatest.entries()).map(([k, v]) => [k, v.symbol]));
-
-    const gradeMap = new Map<string, (typeof rawGrades)[number]>();
-    for (const grade of rawGrades) {
-      const cur = gradeMap.get(grade.personId);
-      if (!cur || grade.updatedAt > cur.updatedAt) gradeMap.set(grade.personId, grade);
-    }
+    const entryMap = new Map(entries.map((entry) => [`${entry.personId}|${isoDate(entry.date)}`, entry.symbol]));
+    const gradeMap = new Map(grades.map((grade) => [grade.personId, grade]));
 
     const days = daysInMonth(year, month);
     const lastCol = 5 + days;

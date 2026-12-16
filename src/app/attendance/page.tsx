@@ -11,12 +11,10 @@ import {
   Info,
   Loader2,
   Lock,
-  LockOpen,
   Save,
 } from "lucide-react";
 import { toast } from "@/components/ui/Toast";
 import { usePermissions } from "@/hooks/usePermissions";
-import { AttendanceConfirmationBar } from "@/components/v5/AttendanceConfirmationBar";
 
 interface AttendancePerson {
   id: string;
@@ -63,16 +61,11 @@ interface AttendanceData {
   people: AttendancePerson[];
   entries: AttendanceEntry[];
   grades: AttendanceGrade[];
-  confirmations?: Array<{ personId: string; status: string; note?: string | null; confirmedAt?: string }>;
-  myConfirmation?: { personId: string; status: string; note?: string | null; confirmedAt?: string } | null;
   handovers: AttendanceHandover[];
   leaves?: AttendanceLeave[];
   canEdit: boolean;
-  canGrade?: boolean;
-  canLock?: boolean;
   canHandover?: boolean;
   locked?: boolean;
-  sheetLocked?: boolean;
 }
 
 const SYMBOLS = ["X", "1/2", "P", "KP", "CT", "OFF"] as const;
@@ -132,36 +125,8 @@ export default function AttendancePage() {
   const pendingRef = useRef(pending);
 
   const canEdit = !!data?.canEdit;
-  const canGrade = !!data?.canGrade;
-  const canLock = !!data?.canLock;
   const canHandover = data?.canHandover ?? true;
   const locked = !!data?.locked;
-  const sheetLocked = !!data?.sheetLocked;
-  const [lockBusy, setLockBusy] = useState(false);
-
-  const toggleSheetLock = async () => {
-    if (!data || lockBusy) return;
-    const nextAction = sheetLocked ? "unlock_sheet" : "lock_sheet";
-    if (!sheetLocked && !confirm(`Khóa bảng chấm công tháng ${month}/${year}? Sau khi khóa sẽ không chỉnh sửa được cho tới khi mở khóa.`)) {
-      return;
-    }
-    setLockBusy(true);
-    try {
-      const res = await fetch("/api/attendance", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: nextAction, unitId: data.unit.id, month, year }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || "Không thay đổi được trạng thái khóa bảng công");
-      toast.success(json.message || "Đã cập nhật trạng thái bảng chấm công");
-      await load(false);
-    } catch (err: any) {
-      toast.error(err?.message || "Lỗi khóa/mở khóa bảng công");
-    } finally {
-      setLockBusy(false);
-    }
-  };
 
   const load = useCallback(async (showLoading = true) => {
     if (!user) return;
@@ -509,21 +474,6 @@ export default function AttendancePage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {canLock && (
-            <button
-              type="button"
-              onClick={toggleSheetLock}
-              disabled={lockBusy}
-              className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-[12px] font-semibold transition-colors disabled:opacity-50 ${
-                sheetLocked
-                  ? "border-v5-warning/40 bg-v5-gold-soft text-v5-gold-ink hover:opacity-90"
-                  : "border-v5-accent/30 bg-v5-accent-soft text-v5-accent hover:opacity-90"
-              }`}
-            >
-              {sheetLocked ? <LockOpen className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
-              {sheetLocked ? "Mở khóa bảng công" : "Khóa bảng công"}
-            </button>
-          )}
           <button
             type="button"
             onClick={exportExcel}
@@ -579,32 +529,6 @@ export default function AttendancePage() {
           </button>
         </div>
       </div>
-
-      {data && user?.personId && (() => {
-        const myEntries = (data.entries || []).filter((e) => e.personId === user.personId);
-        const myTotalWork = myEntries.reduce(
-          (sum, e) => sum + (e.symbol === "X" ? 1 : e.symbol === "1/2" ? 0.5 : 0),
-          0
-        );
-        const myLeaveDays = myEntries.filter((e) => e.symbol === "P").length;
-        const myTripDays = myEntries.filter((e) => e.symbol === "CT").length;
-        const confs = data.confirmations || [];
-        return (
-          <AttendanceConfirmationBar
-            unitId={data.unit.id}
-            month={month}
-            year={year}
-            myTotalWork={myTotalWork}
-            myLeaveDays={myLeaveDays}
-            myTripDays={myTripDays}
-            myConfirmation={data.myConfirmation}
-            confirmedCount={confs.filter((c) => c.status === "CONFIRMED").length}
-            disputedCount={confs.filter((c) => c.status === "DISPUTED").length}
-            totalPeople={people.length}
-            onUpdated={() => load(false)}
-          />
-        );
-      })()}
 
       <div className="rounded-xl border border-v5-line bg-v5-surface p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -969,7 +893,7 @@ export default function AttendancePage() {
                       })}
                       <td className="px-1 py-1.5 text-center text-[12px] font-bold text-v5-ink">{total}</td>
                       <td className="px-1 py-1.5 text-center">
-                        {canGrade && person.id !== user?.personId ? (
+                        {canEdit ? (
                           <select
                             value={grade?.grade || ""}
                             onChange={(e) => saveGrade(person.id, e.target.value, grade?.reason || "")}
@@ -985,7 +909,7 @@ export default function AttendancePage() {
                         )}
                       </td>
                       <td className="px-1 py-1.5">
-                        {canGrade && person.id !== user?.personId ? (
+                        {canEdit ? (
                           <input
                             defaultValue={grade?.reason || ""}
                             onBlur={(e) => {

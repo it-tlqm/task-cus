@@ -3,7 +3,6 @@ import { prisma } from "@/server/db";
 import { authenticateRequest } from "@/server/auth";
 import { getAuthorizedUnitIds, jsonError } from "@/server/guard";
 import { recordAuditEvent } from "@/server/audit";
-import { createNotification } from "@/server/notifications";
 import { parseSlots, slotKeyOf } from "@/server/duty-catalog";
 import { primaryUnitOf, resolveDutyUnitId as resolveUnitId } from "@/server/duty-scope";
 import {
@@ -299,134 +298,6 @@ export async function POST(req: NextRequest) {
     if (!canAssign) return jsonError("Chỉ lãnh đạo mới được phân công nhiệm vụ", 403);
 
     const body = await req.json();
-
-    // Gói 1C: Sao chép tuần phân công (1-chạm từ tuần trước sang tuần đang xem + thông báo cán bộ trực)
-    if (body.action === "copy_week") {
-      const targetStart = parseDayStart(String(body.targetWeekStart || ""));
-      if (!targetStart) return jsonError("Ngày bắt đầu tuần đích không hợp lệ", 400);
-      if (!body.unitId) return jsonError("Thiếu bộ phận cần sao chép lịch trực", 400);
-      const resolvedCopy = await resolveUnitId(user, String(body.unitId));
-      if (!resolvedCopy.ok) return jsonError(resolvedCopy.error, resolvedCopy.status);
-      const copyUnitId = resolvedCopy.unitId;
-
-      const sourceStart = body.sourceWeekStart
-        ? parseDayStart(String(body.sourceWeekStart))
-        : new Date(targetStart.getTime() - 7 * 86400000);
-      if (!sourceStart) return jsonError("Ngày bắt đầu tuần nguồn không hợp lệ", 400);
-      const sourceEnd = new Date(sourceStart.getTime() + 6 * 86400000);
-      sourceEnd.setHours(23, 59, 59, 999);
-      const targetEnd = new Date(targetStart.getTime() + 6 * 86400000);
-      targetEnd.setHours(23, 59, 59, 999);
-      const shiftMs = targetStart.getTime() - sourceStart.getTime();
-      if (shiftMs === 0) return jsonError("Tuần nguồn và tuần đích không được trùng nhau", 400);
-
-      const [sourceRows, existingTargetRows, activePositions, activePeople] = await Promise.all([
-        prisma.dutyRoster.findMany({
-          where: { unitId: copyUnitId, date: { gte: sourceStart, lte: sourceEnd }, positionId: { not: null } },
-          orderBy: [{ date: "asc" }, { positionOrder: "asc" }, { slotOrder: "asc" }],
-        }),
-        prisma.dutyRoster.findMany({
-          where: { unitId: copyUnitId, date: { gte: targetStart, lte: targetEnd } },
-          select: { date: true, slotKey: true },
-        }),
-        prisma.dutyPosition.findMany({
-          where: { unitId: copyUnitId, status: "ACTIVE" },
-          select: { id: true },
-        }),
-        prisma.person.findMany({ where: { status: "ACTIVE" }, select: { id: true } }),
-      ]);
-
-      if (sourceRows.length === 0) {
-        return jsonError("Tuần nguồn chưa có lịch phân công nào để sao chép", 404);
-      }
-
-      const activePosSet = new Set(activePositions.map((p) => p.id));
-      const activePersonSet = new Set(activePeople.map((p) => p.id));
-      const occupiedKeys = new Set(
-        existingTargetRows.map((r) => `${new Date(r.date).toISOString().slice(0, 10)}|${r.slotKey || ""}`)
-      );
-
-      const toCreate: any[] = [];
-      const notifiedByPerson = new Map<string, number>();
-
-      for (const src of sourceRows) {
-        if (!src.positionId || !activePosSet.has(src.positionId)) continue;
-        if (!activePersonSet.has(src.personId)) continue;
-        const newDate = new Date(new Date(src.date).getTime() + shiftMs);
-        newDate.setHours(0, 0, 0, 0);
-        const key = `${newDate.toISOString().slice(0, 10)}|${src.slotKey || ""}`;
-        if (occupiedKeys.has(key)) continue;
-        occupiedKeys.add(key);
-
-        toCreate.push({
-          date: newDate,
-          shift: src.shift || "CA_NGAY",
-          personId: src.personId,
-          unitId: copyUnitId,
-          notes: src.notes,
-          reason: "Sao chép từ tuần trước",
-          positionId: src.positionId,
-          positionTitle: src.positionTitle,
-          positionDetail: src.positionDetail,
-          positionOrder: src.positionOrder,
-          slotLabel: src.slotLabel,
-          slotOrder: src.slotOrder,
-          slotKey: src.slotKey,
-          createdById: user.personId,
-        });
-        notifiedByPerson.set(src.personId, (notifiedByPerson.get(src.personId) || 0) + 1);
-      }
-
-      if (toCreate.length > 0) {
-        await prisma.dutyRoster.createMany({ data: toCreate });
-      }
-
-      await recordAuditEvent({
-        actorId: user.id,
-        action: "ROSTER_COPY_WEEK",
-        resourceType: "DutyRoster",
-        resourceId: copyUnitId,
-        newData: {
-          unitId: copyUnitId,
-          sourceWeekStart: sourceStart.toISOString().slice(0, 10),
-          targetWeekStart: targetStart.toISOString().slice(0, 10),
-          copied: toCreate.length,
-          skipped: sourceRows.length - toCreate.length,
-        },
-      });
-
-      const weekLabel = `${targetStart.toLocaleDateString("vi-VN")} – ${targetEnd.toLocaleDateString("vi-VN")}`;
-      for (const [pId, count] of notifiedByPerson) {
-        if (pId === user.personId) continue;
-        try {
-          await createNotification({
-            recipientId: pId,
-            category: "task",
-            type: "ROSTER_ASSIGNED",
-            title: `Lịch trực mới tuần ${weekLabel}`,
-            content: `${user.fullName} đã phân công cho bạn ${count} lượt trực trong tuần ${weekLabel}.`,
-            tag: "LỊCH TRỰC",
-            tagType: "primary",
-            entityType: "ATTENDANCE",
-            entityId: copyUnitId,
-            actionUrl: "/roster",
-            actionLabel: "Xem lịch trực",
-            idempotencyKey: `ROSTER_WEEK_${copyUnitId}_${targetStart.toISOString().slice(0, 10)}_${pId}`,
-          });
-        } catch {}
-      }
-
-      return NextResponse.json({
-        success: true,
-        copied: toCreate.length,
-        skipped: sourceRows.length - toCreate.length,
-        message:
-          toCreate.length > 0
-            ? `Đã sao chép ${toCreate.length} lượt phân công sang tuần mới${sourceRows.length > toCreate.length ? ` (giữ nguyên ${sourceRows.length - toCreate.length} ô đã có)` : ""}.`
-            : "Tất cả các ô của tuần đích đã được phân công trước đó.",
-      });
-    }
-
     const { date, personId, positionId, slotOrder, unitId, reason, notes } = body;
     // E13 / A0: ghi chú chỉ gắn với người được phân công — không nhận ghi chú cho ô trống.
     const assignedPersonId = hasAssignedPerson(personId) ? String(personId).trim() : "";
@@ -514,24 +385,6 @@ export async function POST(req: NextRequest) {
           notes: noteText ?? undefined,
         },
       });
-      if (assignedPersonId !== user.personId) {
-        try {
-          await createNotification({
-            recipientId: assignedPersonId,
-            category: "task",
-            type: "ROSTER_ASSIGNED",
-            title: `Phân công trực ngày ${d.toLocaleDateString("vi-VN")}`,
-            content: `${user.fullName} phân công bạn vị trí "${position.title}" ngày ${d.toLocaleDateString("vi-VN")}.`,
-            tag: "LỊCH TRỰC",
-            tagType: "primary",
-            entityType: "ATTENDANCE",
-            entityId: created.id,
-            actionUrl: "/roster",
-            actionLabel: "Xem lịch trực",
-            idempotencyKey: `ROSTER_ASSIGN_${created.id}`,
-          });
-        } catch {}
-      }
       return NextResponse.json(
         {
           success: true,

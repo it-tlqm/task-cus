@@ -26,7 +26,6 @@ import { Badge } from "@/components/v5/ui/badge";
 import { Button } from "@/components/v5/ui/button";
 import { Card } from "@/components/v5/ui/card";
 import { GiaoBanNarrativePanel } from "@/components/v5/GiaoBanNarrativePanel";
-import { MetricDrilldownDrawer } from "@/components/v5/MetricDrilldownDrawer";
 import {
   KimNgachDashboard,
   KsblDashboard,
@@ -63,7 +62,6 @@ export default function V5GiaoBanPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [drillMetric, setDrillMetric] = useState<{ id: string; code: string; name: string; unitLabel?: string } | null>(null);
 
   const bounds = useMemo(() => getIsoWeekBounds(year, week), [year, week]);
   const weekVn = useMemo(() => getVnDateParts(bounds.startAt), [bounds]);
@@ -151,11 +149,7 @@ export default function V5GiaoBanPage() {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-semibold tracking-tight text-v5-ink">Giao ban tuần</h1>
-            {summary?.dataQuality?.demoPresent ? (
-              <Badge variant="warning">Còn dữ liệu mẫu</Badge>
-            ) : (
-              <Badge variant="outline">Dữ liệu thật</Badge>
-            )}
+            <Badge variant="outline">Dữ liệu thật</Badge>
           </div>
           <p className="mt-1 text-sm text-v5-muted">
             {user?.unitName || "Hải quan cửa khẩu Quốc tế Tà Lùng"} · {bounds.displayRange}
@@ -264,48 +258,6 @@ export default function V5GiaoBanPage() {
         </div>
       )}
 
-      {allMetrics.length > 0 && (
-        <details className="rounded-xl border border-v5-line bg-v5-surface px-3.5 py-2.5 text-xs">
-          <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 font-semibold text-v5-ink">
-            <span className="flex items-center gap-2">
-              <FileSearch className="h-3.5 w-3.5 text-v5-accent" />
-              Tra cứu lịch sử chỉ tiêu &amp; Theo dõi chưa nhập
-              {allMetrics.length - entered > 0 ? (
-                <Badge variant="warning">{allMetrics.length - entered} chỉ tiêu chưa nhập</Badge>
-              ) : (
-                <Badge variant="success">Đủ 100% chỉ tiêu</Badge>
-              )}
-            </span>
-            <span className="text-[11px] font-normal text-v5-muted">Bấm vào từng chỉ tiêu để xem lịch sử nhập/sửa</span>
-          </summary>
-          <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-v5-line/70 pt-2.5">
-            {allMetrics.map((m) => {
-              const isEntered =
-                m.status?.monthState === "RECORDED" ||
-                m.status?.monthState === "CONFIRMED" ||
-                m.status?.monthState === "LOCKED" ||
-                (m.cols?.week !== null && m.cols?.week !== undefined);
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setDrillMetric({ id: m.id, code: m.code, name: m.name, unitLabel: m.unitLabel })}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
-                    isEntered
-                      ? "border-v5-line bg-v5-bg text-v5-ink hover:border-v5-accent/40"
-                      : "border-v5-warning/40 bg-v5-gold-soft/70 text-v5-gold-ink hover:bg-v5-gold-soft"
-                  }`}
-                >
-                  <span className={`h-1.5 w-1.5 rounded-full ${isEntered ? "bg-v5-success" : "bg-v5-warning"}`} />
-                  <span className="font-mono text-[10px] font-semibold">{m.code}</span>
-                  <span className="max-w-[180px] truncate">{m.name}</span>
-                </button>
-              );
-            })}
-          </div>
-        </details>
-      )}
-
       <nav className="flex gap-1 overflow-x-auto border-b border-v5-line">
         {TABS.map((item) => {
           const Icon = item.icon;
@@ -352,8 +304,6 @@ export default function V5GiaoBanPage() {
           Về Bảng điều hành
         </Link>
       </div>
-
-      <MetricDrilldownDrawer metric={drillMetric} onClose={() => setDrillMetric(null)} />
     </div>
   );
 }

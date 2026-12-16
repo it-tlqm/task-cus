@@ -5,7 +5,6 @@ import { V5Icon } from "@/components/v5/ui/lucide-icon";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { createPortal } from "react-dom";
-import { PushToggle } from "@/components/ui/PushToggle";
 
 interface QuickNotification {
   id: string;
@@ -153,10 +152,6 @@ export default function NotificationQuickView({ open, onClose }: Props) {
           >
             {busyAll ? "Đang xử lý..." : "Đọc tất cả"}
           </button>
-        </div>
-
-        <div className="border-b border-v5-line/40 bg-v5-bg/60 px-4 py-2 empty:hidden">
-          <PushToggle compact />
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-3">

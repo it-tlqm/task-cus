@@ -70,21 +70,10 @@ export async function POST(
 
     // 4. Kiểm tra và ngăn chặn hành vi tự nâng quyền (Privilege Escalation Guard)
     const targetRoleCode = roleCode || "STAFF";
-    if (targetRoleCode === "SYSTEM_ADMIN" && user.role !== "SYSTEM_ADMIN") {
-      return jsonError("Chỉ Quản trị hệ thống hiện hữu mới được tạo tài khoản Quản trị hệ thống", 403);
-    }
     if (user.role !== "UNIT_LEADER" && user.role !== "SYSTEM_ADMIN") {
       if (targetRoleCode === "UNIT_LEADER" || targetRoleCode === "SYSTEM_ADMIN") {
         return jsonError("Bạn không có thẩm quyền phân quyền Lãnh đạo đơn vị hoặc Quản trị hệ thống", 403);
       }
-    }
-
-    const ALLOWED_SCOPES = new Set(["OWN", "ASSIGNED", "DEPARTMENT", "SUBTREE", "ORGANIZATION"]);
-    if (scopeType && !ALLOWED_SCOPES.has(scopeType)) {
-      return jsonError("Phạm vi quyền (scopeType) không hợp lệ", 400);
-    }
-    if (scopeType === "ORGANIZATION" && user.role !== "UNIT_LEADER" && user.role !== "SYSTEM_ADMIN") {
-      return jsonError("Chỉ Lãnh đạo đơn vị hoặc Quản trị hệ thống mới được cấp phạm vi toàn đơn vị", 403);
     }
 
     const role = await prisma.role.findUnique({
@@ -123,7 +112,6 @@ export async function POST(
           passwordHash,
           status: "ACTIVE",
           mfaEnabled: false,
-          mustChangePassword: true,
         },
       });
 

@@ -308,32 +308,6 @@ export default function RosterPage() {
   const [showExport, setShowExport] = useState(false);
   const [showTools, setShowTools] = useState(false);
   const [showWarnings, setShowWarnings] = useState(false);
-  const [copyingWeek, setCopyingWeek] = useState(false);
-
-  const handleCopyPrevWeek = async () => {
-    if (!selUnitId || copyingWeek) return;
-    if (!confirm("Sao chép toàn bộ lịch trực tuần trước sang các ô trống của tuần đang xem?")) return;
-    setCopyingWeek(true);
-    try {
-      const res = await fetch("/api/rosters", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "copy_week",
-          unitId: selUnitId,
-          targetWeekStart: toISODate(weekStart),
-        }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || "Không sao chép được tuần trước");
-      toast.success(json.message || "Đã sao chép lịch trực từ tuần trước");
-      await fetchData();
-    } catch (err: any) {
-      toast.error(err?.message || "Lỗi khi sao chép tuần trước");
-    } finally {
-      setCopyingWeek(false);
-    }
-  };
 
   const todayISO = toISODate(new Date());
   const openEditor = useCallback((iso: string, groupCode?: string) => {
@@ -571,17 +545,6 @@ export default function RosterPage() {
             >
               Hôm nay
             </button>
-            {canApprove && view === "week" && selUnitId && (
-              <button
-                type="button"
-                onClick={handleCopyPrevWeek}
-                disabled={copyingWeek}
-                className="rounded-lg border border-v5-accent/30 bg-v5-accent-soft px-2.5 py-1.5 text-xs font-semibold text-v5-accent hover:opacity-90 disabled:opacity-50"
-                title="Sao chép nhanh toàn bộ phân công tuần trước sang các ô trống tuần này"
-              >
-                {copyingWeek ? "Đang sao chép…" : "Sao chép tuần trước"}
-              </button>
-            )}
           </div>
 
           <div className="flex-1" />

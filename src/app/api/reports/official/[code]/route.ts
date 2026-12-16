@@ -8,7 +8,6 @@ import {
 } from "@/server/official-reports";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
 
 const CODES: OfficialReportCode[] = ["2c", "2d", "2e", "cong-van"];
 
@@ -79,9 +78,7 @@ export async function GET(
       },
     });
   } catch (error) {
-    console.error("[OFFICIAL_REPORT_EXPORT] error:", error);
     const message = error instanceof Error ? error.message : "Lỗi xuất biểu mẫu";
-    const status = /không hợp lệ|thiếu tham số/i.test(message) ? 400 : 500;
-    return jsonError(message, status);
+    return jsonError(message, 400);
   }
 }
