@@ -234,7 +234,16 @@ export async function GET(req: NextRequest) {
 
     const isDuty = (await getDutyUnitId(user.personId)) === resolved.unitId;
     const isLeader = user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER";
-    const locked = await isAttendancePeriodLocked(year, month);
+    const periodLocked = await isAttendancePeriodLocked(year, month);
+    const sheetLocked = sheet?.status === "LOCKED";
+    const locked = periodLocked || sheetLocked;
+    const confirmations = sheet
+      ? await prisma.attendanceConfirmation.findMany({
+          where: { sheetId: sheet.id },
+          select: { personId: true, status: true, note: true, confirmedAt: true },
+        })
+      : [];
+    const myConfirmation = confirmations.find((c) => c.personId === user.personId) || null;
     return NextResponse.json({
       success: true,
       unit: unit || { id: resolved.unitId, name: "Đơn vị", code: "" },
@@ -242,6 +251,8 @@ export async function GET(req: NextRequest) {
       year,
       sheet,
       locked,
+      sheetLocked,
+      periodLocked,
       people: attendancePeople.map((p) => ({
         id: p.id,
         code: p.code,
@@ -250,6 +261,8 @@ export async function GET(req: NextRequest) {
       })),
       entries: entries.map((e) => ({ ...e, date: isoDate(e.date) })),
       grades,
+      confirmations,
+      myConfirmation,
       handovers: handovers.map((h) => ({ ...h, date: isoDate(h.date) })),
       leaves: leaves.map((leave) => ({
         ...leave,
@@ -258,6 +271,7 @@ export async function GET(req: NextRequest) {
       })),
       canEdit: !locked && (isLeader || isDuty),
       canGrade: !locked && isLeader,
+      canLock: isLeader && !periodLocked,
       canHandover: !locked && (isLeader || isDuty),
       isDuty,
     });
@@ -294,9 +308,103 @@ export async function POST(req: NextRequest) {
     const unitId = action === "handover" ? sheetUnitId : selectedUnitId;
     const scope = await getUnitScope(unitId);
 
+    const isLeader = user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER";
+
+    // Gói 1C: Cán bộ tự xác nhận / phản hồi thắc mắc bảng công tháng của chính mình
+    if (action === "confirm") {
+      if (!user.personId) return jsonError("Tài khoản chưa gắn hồ sơ cán bộ", 400);
+      const status = String(body.status || "CONFIRMED").toUpperCase();
+      if (status !== "CONFIRMED" && status !== "DISPUTED") {
+        return jsonError("Trạng thái xác nhận không hợp lệ", 400);
+      }
+      const note = body.note ? String(body.note).trim().slice(0, 500) : null;
+      if (status === "DISPUTED" && (!note || note.length < 3)) {
+        return jsonError("Vui lòng nêu rõ nội dung thắc mắc chấm công", 400);
+      }
+      const confirmSheet = await prisma.attendanceSheet.upsert({
+        where: { unitId_month_year: { unitId: sheetUnitId, month, year } },
+        update: {},
+        create: { unitId: sheetUnitId, month, year, createdById: user.personId },
+      });
+      const rec = await prisma.attendanceConfirmation.upsert({
+        where: { sheetId_personId: { sheetId: confirmSheet.id, personId: user.personId } },
+        update: { status, note, confirmedAt: new Date() },
+        create: { sheetId: confirmSheet.id, personId: user.personId, status, note, confirmedAt: new Date() },
+      });
+      await recordAuditEvent({
+        actorId: user.id,
+        action: status === "CONFIRMED" ? "ATTENDANCE_CONFIRM" : "ATTENDANCE_DISPUTE",
+        resourceType: "AttendanceSheet",
+        resourceId: confirmSheet.id,
+        newData: { month, year, status, note },
+      });
+      if (status === "DISPUTED") {
+        const leaders = await prisma.account.findMany({
+          where: {
+            status: "ACTIVE",
+            personId: { not: user.personId },
+            roleGrants: { some: { validTo: null, role: { code: { in: ["UNIT_LEADER", "DEPARTMENT_LEADER"] } } } },
+          },
+          select: { personId: true },
+          take: 10,
+        });
+        for (const l of leaders) {
+          try {
+            await createNotification({
+              recipientId: l.personId,
+              category: "task",
+              type: "ATTENDANCE_DISPUTED",
+              title: `Thắc mắc chấm công tháng ${month}/${year} từ ${user.fullName}`,
+              content: `${user.fullName} phản hồi bảng công tháng ${month}/${year}: ${note}`,
+              tag: "CHẤM CÔNG",
+              tagType: "warning",
+              entityType: "ATTENDANCE",
+              entityId: confirmSheet.id,
+              actionUrl: "/attendance",
+              actionLabel: "Kiểm tra bảng công",
+              idempotencyKey: `ATT_DISPUTE_${confirmSheet.id}_${user.personId}_${rec.updatedAt.getTime()}`,
+            });
+          } catch {}
+        }
+      }
+      return NextResponse.json({
+        success: true,
+        confirmation: rec,
+        message:
+          status === "CONFIRMED"
+            ? `Đã xác nhận bảng chấm công tháng ${month}/${year}`
+            : "Đã gửi phản hồi sai sót chấm công tới lãnh đạo",
+      });
+    }
+
+    // Gói 1C: Khóa / Mở khóa bảng chấm công từng tháng (chỉ Lãnh đạo, có kiểm toán đầy đủ)
+    if (action === "lock_sheet" || action === "unlock_sheet") {
+      if (!isLeader) return jsonError("Chỉ lãnh đạo mới được khóa hoặc mở khóa bảng chấm công", 403);
+      const nextStatus = action === "lock_sheet" ? "LOCKED" : "OPEN";
+      const updatedSheet = await prisma.attendanceSheet.upsert({
+        where: { unitId_month_year: { unitId: sheetUnitId, month, year } },
+        update: { status: nextStatus },
+        create: { unitId: sheetUnitId, month, year, status: nextStatus, createdById: user.personId },
+      });
+      await recordAuditEvent({
+        actorId: user.id,
+        action: action === "lock_sheet" ? "ATTENDANCE_SHEET_LOCK" : "ATTENDANCE_SHEET_UNLOCK",
+        resourceType: "AttendanceSheet",
+        resourceId: updatedSheet.id,
+        newData: { month, year, status: nextStatus, by: user.fullName },
+      });
+      return NextResponse.json({
+        success: true,
+        sheet: updatedSheet,
+        message:
+          nextStatus === "LOCKED"
+            ? `Đã khóa bảng chấm công tháng ${month}/${year}`
+            : `Đã mở khóa bảng chấm công tháng ${month}/${year}`,
+      });
+    }
+
     // Sửa ký hiệu chấm công & bàn giao: chỉ lãnh đạo/trưởng bộ phận hoặc người đang trực hôm nay.
     // Xếp loại A/B/C: chỉ lãnh đạo/trưởng bộ phận (chống cán bộ tự xếp loại / leo thang quyền).
-    const isLeader = user.role === "UNIT_LEADER" || user.role === "DEPARTMENT_LEADER";
     const isDuty = (await getDutyUnitId(user.personId)) === sheetUnitId;
     if (!isLeader && !isDuty) {
       return jsonError("Chỉ lãnh đạo/trưởng bộ phận hoặc người đang trực hôm nay được thao tác chấm công", 403);
@@ -310,6 +418,9 @@ export async function POST(req: NextRequest) {
       update: {},
       create: { unitId: sheetUnitId, month, year, createdById: user.personId },
     });
+    if (sheet.status === "LOCKED") {
+      return jsonError(`Bảng chấm công tháng ${month}/${year} đã được khóa. Lãnh đạo cần mở khóa trước khi chỉnh sửa.`, 423);
+    }
 
     if (["mark_all", "copy_day", "apply_leaves", "clear_day"].includes(action)) {
       const dateStr = String(body.date || "");
