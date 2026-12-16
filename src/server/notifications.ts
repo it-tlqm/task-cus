@@ -175,15 +175,18 @@ export async function syncOperationalAlerts(user: SessionUser) {
     if (isLeader) {
       const authorizedUnits = await getAuthorizedUnitIds(user);
       const unitFilter = authorizedUnits === "ALL" ? {} : { in: authorizedUnits };
+      const todayKey = todayInVietnam();
 
-      // a. Kế hoạch công tác chờ phê duyệt
+      // a. Kế hoạch công tác chờ phê duyệt (loại trừ kế hoạch do chính mình lập)
       const pendingPlans = await prisma.plan.findMany({
         where: {
           status: "SUBMITTED",
           ...(authorizedUnits !== "ALL" ? { unitId: unitFilter } : {}),
+          NOT: { creatorId: personId },
         },
         include: { unit: true },
-        take: 5,
+        orderBy: { updatedAt: "asc" },
+        take: 20,
       });
 
       for (const p of pendingPlans) {
@@ -199,18 +202,20 @@ export async function syncOperationalAlerts(user: SessionUser) {
           entityId: p.id,
           actionUrl: "/approvals",
           actionLabel: "Xem xét & Ký duyệt",
-          idempotencyKey: `ALERT_PLAN_SUB_${p.id}_${personId}`,
+          idempotencyKey: `ALERT_PLAN_SUB_${todayKey}_${p.id}_${personId}`,
         });
       }
 
-      // b. Nhiệm vụ chờ nghiệm thu (WAITING_REVIEW)
+      // b. Nhiệm vụ chờ nghiệm thu (WAITING_REVIEW, loại trừ nhiệm vụ do chính mình chủ trì)
       const reviewTasks = await prisma.task.findMany({
         where: {
           status: "WAITING_REVIEW",
+          ownerId: { not: personId },
           ...(authorizedUnits !== "ALL" ? { unitId: unitFilter } : {}),
         },
         include: { owner: true, unit: true },
-        take: 5,
+        orderBy: { updatedAt: "asc" },
+        take: 20,
       });
 
       for (const t of reviewTasks) {
@@ -227,18 +232,20 @@ export async function syncOperationalAlerts(user: SessionUser) {
           actionUrl: `/approvals`,
           actionLabel: "Nghiệm thu kết quả",
           taskCode: t.code,
-          idempotencyKey: `ALERT_TASK_REV_${t.id}_${personId}`,
+          idempotencyKey: `ALERT_TASK_REV_${todayKey}_${t.id}_${personId}`,
         });
       }
 
-      // c. Đề nghị lùi hạn chờ duyệt (PENDING)
+      // c. Đề nghị lùi hạn chờ duyệt (PENDING, loại trừ đề nghị của chính mình)
       const pendingDeadlineReqs = await prisma.deadlineRequest.findMany({
         where: {
           status: "PENDING",
+          requestedById: { not: personId },
           ...(authorizedUnits !== "ALL" ? { task: { unitId: unitFilter } } : {}),
         },
         include: { task: true, requestedBy: true },
-        take: 5,
+        orderBy: { createdAt: "asc" },
+        take: 20,
       });
 
       for (const dr of pendingDeadlineReqs) {
@@ -255,7 +262,7 @@ export async function syncOperationalAlerts(user: SessionUser) {
           actionUrl: `/approvals`,
           actionLabel: "Xét duyệt gia hạn",
           taskCode: dr.task.code,
-          idempotencyKey: `ALERT_DEADLINE_REQ_${dr.id}_${personId}`,
+          idempotencyKey: `ALERT_DEADLINE_REQ_${todayKey}_${dr.id}_${personId}`,
         });
       }
     }

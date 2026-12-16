@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Clock3, ClipboardCheck, FileCheck2, History, Inbox, RefreshCw, Reply } from "lucide-react";
 import { toast } from "@/components/ui/Toast";
+import { usePermissions } from "@/hooks/usePermissions";
 import { Badge } from "@/components/v5/ui/badge";
 import { Button } from "@/components/v5/ui/button";
 import { Card } from "@/components/v5/ui/card";
@@ -115,8 +116,19 @@ function getFileIcon(mimeType: string, fileName: string) {
   return { icon: "description", color: "text-v5-muted bg-v5-bg border-v5-line" };
 }
 
+function formatWaitingAge(iso?: string | null, fallback = "Đang chờ xử lý"): string {
+  if (!iso) return fallback;
+  const ts = new Date(iso).getTime();
+  if (Number.isNaN(ts)) return fallback;
+  const diffDays = Math.floor((Date.now() - ts) / 86_400_000);
+  if (diffDays <= 0) return "Hôm nay";
+  return `Chờ ${diffDays} ngày`;
+}
+
 export default function ApprovalsPage() {
   const router = useRouter();
+  const { user } = usePermissions();
+  const myPersonId = user?.personId || null;
   const [activeTab, setActiveTab] = useState<"all" | "plan" | "result" | "delay">("all");
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -227,18 +239,19 @@ export default function ApprovalsPage() {
         const tasksList = Array.isArray(tasksData) ? tasksData : tasksData.data || [];
 
         for (const t of tasksList) {
-          // 1. Nhiệm vụ chờ nghiệm thu kết quả (result)
-          if (t.status === "WAITING_REVIEW") {
+          // 1. Nhiệm vụ chờ nghiệm thu kết quả (result) — ẩn việc do chính mình chủ trì để tránh bẫy 403 tự duyệt
+          const ownerId = t.ownerId || t.owner?.id || null;
+          if (t.status === "WAITING_REVIEW" && (!myPersonId || ownerId !== myPersonId)) {
             liveItems.push({
               id: t.id,
               code: t.code,
               title: t.title,
               type: "result",
               urgent: t.priority === "Cao" || t.priority === "Khẩn",
-              timeAgo: "Chờ nghiệm thu",
+              timeAgo: formatWaitingAge(t.updatedAt || t.createdAt, "Chờ nghiệm thu"),
               submitter: t.owner?.fullName || "Cán bộ tác nghiệp",
               unit: t.unit?.name || "BP Nghiệp vụ Hải quan",
-              reason: t.actualResultText || "Đã hoàn thành các nội dung theo yêu cầu, trình Lãnh đạo nghiệm thu.",
+              reason: t.actualResultText?.trim() || "Chưa có mô tả kết quả chi tiết.",
               documentTitle: `Nhiệm vụ: ${t.code}`,
               attachments: t.attachments || [],
             });
@@ -254,7 +267,8 @@ export default function ApprovalsPage() {
           // 2. Nhiệm vụ có đề xuất lùi hạn chót (delay)
           if (t.deadlineRequests && t.deadlineRequests.length > 0) {
             const pendingReq = t.deadlineRequests.find((dr: any) => dr.status === "PENDING");
-            if (pendingReq) {
+            const requesterId = pendingReq?.requestedById || pendingReq?.requestedBy?.id || null;
+            if (pendingReq && (!myPersonId || requesterId !== myPersonId)) {
               const oldDateStr = t.originalDeadline
                 ? new Date(t.originalDeadline).toLocaleDateString("vi-VN")
                 : t.currentDeadline
@@ -270,10 +284,10 @@ export default function ApprovalsPage() {
                 title: t.title,
                 type: "delay",
                 urgent: true,
-                timeAgo: "Chờ duyệt hạn",
+                timeAgo: formatWaitingAge(pendingReq.createdAt || t.updatedAt, "Chờ duyệt hạn"),
                 submitter: pendingReq.requestedBy?.fullName || t.owner?.fullName || "Cán bộ tác nghiệp",
                 unit: t.unit?.name || "BP Nghiệp vụ Hải quan",
-                reason: pendingReq.reason || "Đề xuất lùi thời hạn thực hiện.",
+                reason: pendingReq.reason?.trim() || "Chưa ghi rõ lý do gia hạn.",
                 oldDeadline: oldDateStr,
                 newDeadline: newDateStr,
                 extensionDays: "+Gia hạn",
@@ -290,17 +304,18 @@ export default function ApprovalsPage() {
         const plansList = Array.isArray(plansData) ? plansData : plansData.data || [];
 
         for (const p of plansList) {
-          if (p.status === "SUBMITTED") {
+          const creatorId = p.creatorId || p.creator?.id || null;
+          if (p.status === "SUBMITTED" && (!myPersonId || creatorId !== myPersonId)) {
             liveItems.push({
               id: p.id,
               code: p.period?.code || `KH-${p.period?.type || "TUAN"}`,
               title: p.title || `Kế hoạch ${p.period?.title || "công tác"}`,
               type: "plan",
               urgent: false,
-              timeAgo: "Chờ ký duyệt",
-              submitter: p.creator?.fullName || p.unit?.name || "Trưởng bộ phận",
+              timeAgo: formatWaitingAge(p.updatedAt || p.createdAt, "Chờ ký duyệt"),
+              submitter: p.creator?.fullName || p.unit?.name || "Người lập kế hoạch",
               unit: p.unit?.name || "Hải quan cửa khẩu Quốc tế Tà Lùng",
-              reason: "Kế hoạch công tác tuần đã được xây dựng hoàn tất, trình Trưởng hải quan cửa khẩu xem xét ký duyệt.",
+              reason: p.summary?.trim() || (p.period?.title ? `Kỳ công tác: ${p.period.title}` : "Kế hoạch đang chờ xem xét ký duyệt."),
             });
           }
         }
@@ -313,7 +328,7 @@ export default function ApprovalsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [myPersonId]);
 
   useEffect(() => {
     fetchLiveApprovals();

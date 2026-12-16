@@ -126,6 +126,54 @@ export async function POST(
         newData: { status: "SUBMITTED" },
       });
 
+      // Thông báo ngay cho cấp có thẩm quyền phê duyệt (trừ người lập & quản trị kỹ thuật)
+      const approverAccounts = await prisma.account.findMany({
+        where: {
+          status: "ACTIVE",
+          personId: user.personId ? { not: user.personId } : undefined,
+          roleGrants: {
+            some: {
+              validTo: null,
+              role: { code: { in: ["UNIT_LEADER", "DEPARTMENT_LEADER"] } },
+            },
+          },
+          OR: [
+            { roleGrants: { some: { validTo: null, role: { code: "UNIT_LEADER" } } } },
+            { person: { assignments: { some: { unitId: plan.unitId } } } },
+          ],
+        },
+        select: {
+          personId: true,
+          roleGrants: { where: { validTo: null }, select: { role: { select: { code: true } } } },
+        },
+        take: 15,
+      });
+      const approverIds = Array.from(
+        new Set(
+          approverAccounts
+            .filter((a) => !a.roleGrants.some((g) => g.role.code === "SYSTEM_ADMIN"))
+            .map((a) => a.personId)
+            .filter((id): id is string => !!id && id !== user.personId)
+        )
+      );
+      const submitStamp = updated?.updatedAt?.getTime() || Date.now();
+      for (const approverId of approverIds) {
+        await createNotification({
+          recipientId: approverId,
+          category: "approval",
+          type: "PLAN_SUBMITTED",
+          title: `Kế hoạch trình duyệt: ${plan.title}`,
+          content: `${user.fullName} (${plan.unit?.name || "đơn vị"}) vừa trình duyệt kế hoạch "${plan.title}".`,
+          tag: "TRÌNH DUYỆT",
+          tagType: "primary",
+          entityType: "PLAN",
+          entityId: plan.id,
+          actionUrl: "/approvals",
+          actionLabel: "Xem xét & Ký duyệt",
+          idempotencyKey: `EVENT_PLAN_SUB_${plan.id}_${submitStamp}_${approverId}`,
+        });
+      }
+
       return NextResponse.json({
         success: true,
         message: "Đã trình duyệt kế hoạch thành công",
@@ -197,7 +245,7 @@ export async function POST(
           category: "approval",
           type: "PLAN_APPROVED",
           title: `Kế hoạch công tác đã được phê duyệt: ${plan.title}`,
-          content: `Lãnh đạo đã phê duyệt kế hoạch công tác '${plan.title}'. Kế hoạch chính thức có hiệu lực thi hành.`,
+          content: `Lãnh đạo đã phê duyệt kế hoạch công tác '${plan.title}'. Vui lòng thực hiện bước ban hành hiệu lực để chính thức triển khai.`,
           tag: "ĐÃ PHÊ DUYỆT",
           tagType: "success",
           entityType: "PLAN",

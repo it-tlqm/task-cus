@@ -91,12 +91,6 @@ async function remindAttendance(today: string) {
   const year = Number(today.slice(0, 4));
   const yesterdayDate = new Date(todayDate.getTime() - DAY_MS);
 
-  const handovers = await prisma.attendanceHandover.findMany({
-    where: { date: { in: [todayDate, yesterdayDate] } },
-    orderBy: { updatedAt: "desc" },
-  });
-  if (!handovers.length) return 0;
-
   const units = await prisma.orgUnit.findMany({ select: { id: true, parentId: true } });
   const rootOf = (unitId: string) => {
     let current = units.find((u) => u.id === unitId);
@@ -108,6 +102,74 @@ async function remindAttendance(today: string) {
     }
     return current.id;
   };
+
+  const handovers = await prisma.attendanceHandover.findMany({
+    where: { date: { in: [todayDate, yesterdayDate] } },
+    orderBy: { updatedAt: "desc" },
+  });
+
+  // Fallback chống đứt chuỗi nhắc chấm công: nếu không có bàn giao ca hôm nay/hôm qua,
+  // vẫn kiểm tra bảng chấm công đơn vị gốc và nhắc người trực gần nhất (≤ 7 ngày) hoặc Lãnh đạo phụ trách.
+  if (!handovers.length) {
+    const rootUnit = units.find((u) => !u.parentId) || units[0];
+    if (!rootUnit) return 0;
+
+    const sheet = await prisma.attendanceSheet.findUnique({
+      where: { unitId_month_year: { unitId: rootUnit.id, month, year } },
+      select: { id: true },
+    });
+    if (sheet) {
+      const marked = await prisma.attendanceEntry.count({
+        where: { sheetId: sheet.id, date: todayDate },
+      });
+      if (marked > 0) return 0;
+    }
+
+    const sevenDaysAgo = new Date(todayDate.getTime() - 7 * DAY_MS);
+    const recentHandover = await prisma.attendanceHandover.findFirst({
+      where: { date: { gte: sevenDaysAgo } },
+      orderBy: [{ date: "desc" }, { updatedAt: "desc" }],
+      select: { toPersonId: true, fromPersonId: true },
+    });
+
+    const recipientIds = new Set<string>();
+    if (recentHandover?.toPersonId) recipientIds.add(recentHandover.toPersonId);
+    else if (recentHandover?.fromPersonId) recipientIds.add(recentHandover.fromPersonId);
+
+    if (recipientIds.size === 0) {
+      const leaders = await prisma.account.findMany({
+        where: {
+          status: "ACTIVE",
+          roleGrants: {
+            some: { validTo: null, role: { code: { in: ["UNIT_LEADER", "DEPARTMENT_LEADER"] } } },
+          },
+        },
+        select: { personId: true },
+        take: 10,
+      });
+      for (const l of leaders) if (l.personId) recipientIds.add(l.personId);
+    }
+
+    let fallbackSent = 0;
+    for (const recipientId of recipientIds) {
+      const created = await sendOnce({
+        recipientId,
+        category: "deadline",
+        type: "ATTENDANCE_REMINDER",
+        title: "Nhắc chấm công & bàn giao ca hôm nay",
+        content: `Hôm nay (${today.split("-").reverse().join("/")}) chưa có bàn giao ca trực và chưa có dòng chấm công nào. Vui lòng chấm công và xác nhận người trực kế tiếp.`,
+        tag: "CHẤM CÔNG",
+        tagType: "warning",
+        entityType: "ATTENDANCE",
+        entityId: rootUnit.id,
+        actionUrl: "/attendance",
+        actionLabel: "Mở chấm công",
+        idempotencyKey: `CRON_ATTENDANCE_${today}_${recipientId}`,
+      });
+      if (created) fallbackSent += 1;
+    }
+    return fallbackSent;
+  }
 
   let sent = 0;
   const handledUnits = new Set<string>();
@@ -258,6 +320,141 @@ async function remindMetricEntry(today: string) {
   return sent;
 }
 
+/**
+ * Nhắc lãnh đạo xử lý hồ sơ chờ nghiệm thu / phê duyệt quá 24 giờ (tối đa 3 lần nhắc mỗi hồ sơ/lãnh đạo).
+ */
+async function remindPendingApprovals(today: string) {
+  const cutoff = new Date(Date.now() - DAY_MS);
+  const [staleTasks, stalePlans, leaderAccounts] = await Promise.all([
+    prisma.task.findMany({
+      where: { status: "WAITING_REVIEW", updatedAt: { lte: cutoff } },
+      select: {
+        id: true,
+        code: true,
+        title: true,
+        unitId: true,
+        ownerId: true,
+        updatedAt: true,
+        owner: { select: { fullName: true } },
+      },
+      take: 50,
+    }),
+    prisma.plan.findMany({
+      where: { status: "SUBMITTED", updatedAt: { lte: cutoff } },
+      select: {
+        id: true,
+        title: true,
+        unitId: true,
+        creatorId: true,
+        updatedAt: true,
+        unit: { select: { name: true } },
+      },
+      take: 20,
+    }),
+    prisma.account.findMany({
+      where: {
+        status: "ACTIVE",
+        roleGrants: {
+          some: { validTo: null, role: { code: { in: ["UNIT_LEADER", "DEPARTMENT_LEADER"] } } },
+        },
+      },
+      select: {
+        personId: true,
+        roleGrants: { where: { validTo: null }, select: { role: { select: { code: true } } } },
+        person: { select: { assignments: { select: { unitId: true } } } },
+      },
+    }),
+  ]);
+
+  const approversForUnit = (unitId: string | null, excludePersonId: string | null) => {
+    const ids = new Set<string>();
+    for (const acc of leaderAccounts) {
+      if (!acc.personId || acc.personId === excludePersonId) continue;
+      const codes = acc.roleGrants.map((g) => g.role.code);
+      if (codes.includes("SYSTEM_ADMIN")) continue;
+      if (codes.includes("UNIT_LEADER")) {
+        ids.add(acc.personId);
+        continue;
+      }
+      if (
+        codes.includes("DEPARTMENT_LEADER") &&
+        unitId &&
+        acc.person?.assignments.some((a) => a.unitId === unitId)
+      ) {
+        ids.add(acc.personId);
+      }
+    }
+    return Array.from(ids);
+  };
+
+  let sent = 0;
+
+  for (const t of staleTasks) {
+    const waitingDays = Math.max(1, Math.floor((Date.now() - t.updatedAt.getTime()) / DAY_MS));
+    const recipients = approversForUnit(t.unitId, t.ownerId);
+    for (const leaderId of recipients) {
+      const priorCount = await prisma.notification.count({
+        where: {
+          recipientId: leaderId,
+          type: "CRON_APPROVAL_REMINDER",
+          entityType: "TASK",
+          entityId: t.id,
+        },
+      });
+      if (priorCount >= 3) continue;
+      const created = await sendOnce({
+        recipientId: leaderId,
+        category: "approval",
+        type: "CRON_APPROVAL_REMINDER",
+        title: `Nhắc nghiệm thu nhiệm vụ [${t.code}] (chờ ${waitingDays} ngày)`,
+        content: `Cán bộ ${t.owner?.fullName || "thực hiện"} đã báo hoàn thành "${t.title}" từ ${waitingDays} ngày trước và đang chờ lãnh đạo xem xét nghiệm thu.`,
+        tag: "QUÁ HẠN DUYỆT",
+        tagType: "danger",
+        entityType: "TASK",
+        entityId: t.id,
+        taskCode: t.code,
+        actionUrl: "/approvals",
+        actionLabel: "Mở hàng đợi duyệt",
+        idempotencyKey: `CRON_APPROVAL_${today}_TASK_${t.id}_${leaderId}`,
+      });
+      if (created) sent += 1;
+    }
+  }
+
+  for (const p of stalePlans) {
+    const waitingDays = Math.max(1, Math.floor((Date.now() - p.updatedAt.getTime()) / DAY_MS));
+    const recipients = approversForUnit(p.unitId, p.creatorId);
+    for (const leaderId of recipients) {
+      const priorCount = await prisma.notification.count({
+        where: {
+          recipientId: leaderId,
+          type: "CRON_APPROVAL_REMINDER",
+          entityType: "PLAN",
+          entityId: p.id,
+        },
+      });
+      if (priorCount >= 3) continue;
+      const created = await sendOnce({
+        recipientId: leaderId,
+        category: "approval",
+        type: "CRON_APPROVAL_REMINDER",
+        title: `Nhắc phê duyệt kế hoạch (chờ ${waitingDays} ngày)`,
+        content: `Kế hoạch "${p.title}" (${p.unit?.name || "đơn vị"}) đang chờ lãnh đạo xem xét ký duyệt từ ${waitingDays} ngày trước.`,
+        tag: "CHỜ KÝ DUYỆT",
+        tagType: "warning",
+        entityType: "PLAN",
+        entityId: p.id,
+        actionUrl: "/approvals",
+        actionLabel: "Xem xét & Ký duyệt",
+        idempotencyKey: `CRON_APPROVAL_${today}_PLAN_${p.id}_${leaderId}`,
+      });
+      if (created) sent += 1;
+    }
+  }
+
+  return sent;
+}
+
 export async function GET(req: NextRequest) {
   if (!isAuthorized(req)) {
     return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
@@ -271,6 +468,7 @@ export async function GET(req: NextRequest) {
     if (job === "all" || job === "duty") result.dutyHandover = await remindDutyHandover(today);
     if (job === "all" || job === "attendance") result.attendance = await remindAttendance(today);
     if (job === "all" || job === "metrics") result.metricEntry = await remindMetricEntry(today);
+    if (job === "all" || job === "approvals") result.pendingApprovals = await remindPendingApprovals(today);
 
     return NextResponse.json({ success: true, date: today, job, sent: result });
   } catch (error: any) {

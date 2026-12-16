@@ -380,6 +380,7 @@ export async function PATCH(
       assigneeIds,
       cancelReason,
       notes,
+      approvalNotes,
       qualityPercent,
     } = body;
 
@@ -517,7 +518,8 @@ export async function PATCH(
 
     // YC-09: quyết định nghiệm thu / trả lại qua ApprovalCase chung (không ghi tắt).
     if (status === "COMPLETED" || status === "DONE") {
-      return decideTaskResult("AGREE", notes || null, null);
+      const approveReason = (notes || approvalNotes || "").trim() || null;
+      return decideTaskResult("AGREE", approveReason, null);
     }
     if (currentTask.status === "WAITING_REVIEW" && status === "IN_PROGRESS") {
       // E8-A: trả lại phải có ghi chú/lý do rõ ràng; KHÔNG tự sinh lý do thay người quyết định.

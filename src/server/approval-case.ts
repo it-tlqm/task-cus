@@ -197,6 +197,18 @@ export async function getTaskApprovalSummaries(
   return out;
 }
 
+/** Tính hạn xử lý mặc định cho hồ sơ phê duyệt (+2 ngày làm việc theo giờ Việt Nam). */
+function defaultApprovalDeadline(from: Date = new Date()): Date {
+  const vn = new Date(from.getTime() + 7 * 3600_000);
+  let added = 0;
+  while (added < 2) {
+    vn.setUTCDate(vn.getUTCDate() + 1);
+    const dow = vn.getUTCDay();
+    if (dow !== 0 && dow !== 6) added += 1;
+  }
+  return new Date(vn.getTime() - 7 * 3600_000);
+}
+
 /** Người có quyền quyết định hồ sơ này không? */
 async function canDecide(user: SessionUser, unitId: string | null): Promise<boolean> {
   if (user.role === "UNIT_LEADER") return true;
@@ -999,6 +1011,7 @@ export async function decideApproval(params: DecideParams): Promise<DecideResult
               unitId,
               submittedById: submitterId,
               status: "OPEN",
+              deadlineAt: defaultApprovalDeadline(),
             },
           });
 
@@ -1114,46 +1127,38 @@ export async function decideApproval(params: DecideParams): Promise<DecideResult
           });
           workflowMessage = "Nhiệm vụ đã được nghiệm thu hoàn thành.";
 
-          // Đầu việc kế hoạch liên kết: nếu cán bộ đã gửi kết quả (SUBMITTED) thì
-          // xác nhận luôn để KQ tháng không còn ở dạng Dự thảo. Nếu chưa gửi thì
-          // nhắc người chủ trì gửi kết quả đầu việc.
+          // Đầu việc kế hoạch liên kết (D1 fix): vì đầu việc đã gắn nhiệm vụ bị chặn
+          // gửi xác nhận riêng ở /my-work, khi nhiệm vụ được nghiệm thu (AGREE) thì
+          // tự động xác nhận đầu việc liên kết (kể cả đang ở DRAFT / RETURNED / SUBMITTED)
+          // để KQ tháng luôn có căn cứ chính thức.
           const wi = taskRow?.workItem;
-          if (wi) {
-            if (wi.reviewState === "SUBMITTED") {
-              await tx.personalWorkItem.update({
-                where: { id: wi.id },
-                data: {
-                  reviewState: "CONFIRMED",
-                  status: "COMPLETED",
-                  reviewedAt: new Date(),
-                  reviewedById: user.personId,
-                  reviewNote: "Tự xác nhận khi nghiệm thu nhiệm vụ",
-                  completedQty: wi.completedQty ?? completedQty,
-                  completedDate: wi.completedDate ?? completedDate,
-                },
-              });
-              await tx.workItemReview.create({
-                data: {
-                  workItemId: wi.id,
-                  action: "CONFIRMED",
-                  note: "Tự xác nhận khi nghiệm thu nhiệm vụ",
-                  completedOn: wi.completedDate ?? completedDate,
-                  actorId: user.personId,
-                },
-              });
-              autoConfirmedWorkItem = {
-                id: wi.id,
-                title: wi.title,
-                personId: wi.personId,
-              };
-            } else if (wi.reviewState !== "CONFIRMED") {
-              workItemReminder = {
-                id: wi.id,
-                title: wi.title,
-                personId: wi.personId,
-                reviewState: wi.reviewState,
-              };
-            }
+          if (wi && wi.reviewState !== "CONFIRMED") {
+            await tx.personalWorkItem.update({
+              where: { id: wi.id },
+              data: {
+                reviewState: "CONFIRMED",
+                status: "COMPLETED",
+                reviewedAt: new Date(),
+                reviewedById: user.personId,
+                reviewNote: "Tự xác nhận khi nghiệm thu nhiệm vụ",
+                completedQty: wi.completedQty ?? completedQty,
+                completedDate: wi.completedDate ?? completedDate,
+              },
+            });
+            await tx.workItemReview.create({
+              data: {
+                workItemId: wi.id,
+                action: "CONFIRMED",
+                note: "Tự xác nhận khi nghiệm thu nhiệm vụ",
+                completedOn: wi.completedDate ?? completedDate,
+                actorId: user.personId,
+              },
+            });
+            autoConfirmedWorkItem = {
+              id: wi.id,
+              title: wi.title,
+              personId: wi.personId,
+            };
           }
         } else {
           // REJECT / CLARIFY → trả nhiệm vụ về đang thực hiện, GIỮ NGUYÊN kết quả đã ghi.
@@ -1323,6 +1328,13 @@ export async function decideApproval(params: DecideParams): Promise<DecideResult
       actionUrl: "/my-work",
       actionLabel: "Xem đầu việc",
       idempotencyKey: `WORK_ITEM_AUTO_CONFIRM_${wi.id}_${taskId || ""}`,
+    });
+    await recordAuditEvent({
+      actorId: user.id,
+      action: "WORK_ITEM_AUTO_CONFIRM",
+      resourceType: "PersonalWorkItem",
+      resourceId: wi.id,
+      newData: { taskId: taskId || null, title: wi.title, personId: wi.personId },
     });
   }
 
@@ -1507,7 +1519,7 @@ export async function respondToApproval(
   // Mở lại vòng quyết định (tăng số vòng) — không tạo hồ sơ/Task mới
   const reopened = await prisma.approvalCase.updateMany({
     where: { id: approvalCase.id, status: "CLARIFY_REQUESTED" },
-    data: { status: "OPEN", currentRound: { increment: 1 } },
+    data: { status: "OPEN", currentRound: { increment: 1 }, deadlineAt: defaultApprovalDeadline() },
   });
   if (reopened.count === 0) {
     return {
@@ -1796,7 +1808,7 @@ export async function reopenApprovalCaseOnResubmit(
       id: approvalCase.id,
       status: { in: ["CLARIFY_REQUESTED", "REJECTED"] },
     },
-    data: { status: "OPEN", currentRound: { increment: 1 } },
+    data: { status: "OPEN", currentRound: { increment: 1 }, deadlineAt: defaultApprovalDeadline() },
   });
   if (reopened.count === 0) return null;
   await recordAuditEvent({

@@ -236,23 +236,72 @@ export async function submitWorkItemForReview(
     },
   });
 
-  // Thông báo lãnh đạo trực tiếp
+  // Thông báo lãnh đạo trực tiếp; nếu chưa thiết lập quan hệ phụ trách (person_supervisions trống),
+  // cảnh báo ngay tới Lãnh đạo đơn vị / Trưởng bộ phận để cấu hình tuyến phụ trách, tránh hồ sơ bị "nuốt" im lặng.
   const leaderIds = await resolveDirectLeaderIds(item.personId);
-  for (const leaderId of leaderIds) {
-    await createNotification({
-      recipientId: leaderId,
-      category: "approval",
-      type: "WORK_ITEM_SUBMITTED",
-      title: "Có công việc chờ bạn xác nhận",
-      content: `${item.person.fullName} đã gửi "${item.title}" để bạn xác nhận.`,
-      tag: "CHỜ XÁC NHẬN",
-      tagType: "warning",
-      entityType: "FEEDBACK",
-      entityId: workItemId,
-      actionUrl: "/work-item-reviews",
-      actionLabel: "Xem và xử lý",
-      idempotencyKey: `wi-submit:${workItemId}:${updated.submitCount}`,
+  if (leaderIds.length > 0) {
+    for (const leaderId of leaderIds) {
+      await createNotification({
+        recipientId: leaderId,
+        category: "approval",
+        type: "WORK_ITEM_SUBMITTED",
+        title: "Có công việc chờ bạn xác nhận",
+        content: `${item.person.fullName} đã gửi "${item.title}" để bạn xác nhận.`,
+        tag: "CHỜ XÁC NHẬN",
+        tagType: "warning",
+        entityType: "FEEDBACK",
+        entityId: workItemId,
+        actionUrl: "/work-item-reviews",
+        actionLabel: "Xem và xử lý",
+        idempotencyKey: `wi-submit:${workItemId}:${updated.submitCount}`,
+      });
+    }
+  } else {
+    const primaryAssignment = await prisma.personAssignment.findFirst({
+      where: { personId: item.personId, isPrimary: true },
+      select: { unitId: true },
     });
+    const routingManagers = await prisma.account.findMany({
+      where: {
+        status: "ACTIVE",
+        personId: { not: item.personId },
+        roleGrants: {
+          some: {
+            validTo: null,
+            role: { code: { in: ["UNIT_LEADER", "DEPARTMENT_LEADER"] } },
+          },
+        },
+        ...(primaryAssignment?.unitId
+          ? {
+              OR: [
+                { roleGrants: { some: { validTo: null, role: { code: "UNIT_LEADER" } } } },
+                { person: { assignments: { some: { unitId: primaryAssignment.unitId } } } },
+              ],
+            }
+          : {}),
+      },
+      select: { personId: true },
+      take: 10,
+    });
+    const managerIds = Array.from(
+      new Set(routingManagers.map((m) => m.personId).filter((id): id is string => !!id))
+    );
+    for (const managerId of managerIds) {
+      await createNotification({
+        recipientId: managerId,
+        category: "system",
+        type: "WORK_ITEM_ROUTING_REQUIRED",
+        title: `Cần phân tuyến phụ trách cho ${item.person.fullName}`,
+        content: `${item.person.fullName} vừa gửi đầu việc "${item.title}" nhưng chưa có lãnh đạo trực tiếp trong cấu hình Quan hệ phụ trách.`,
+        tag: "CHỜ PHÂN TUYẾN",
+        tagType: "warning",
+        entityType: "FEEDBACK",
+        entityId: workItemId,
+        actionUrl: "/admin/supervisions",
+        actionLabel: "Thiết lập phụ trách",
+        idempotencyKey: `wi-routing:${workItemId}:${updated.submitCount}:${managerId}`,
+      });
+    }
   }
 
   return updated;
