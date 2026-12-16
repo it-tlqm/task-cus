@@ -1,8 +1,13 @@
-# DESIGN SYSTEM SPECIFICATION — GOOGLE STITCH VERIFIED (DESKTOP & MOBILE)
+# DESIGN SYSTEM SPECIFICATION — LEGACY v2.0 (SUPERSEDED BY V5)
 ## DỰ ÁN: `talung-cus-work` (HẢI QUAN CỬA KHẨU QUỐC TẾ TÀ LÙNG)
 
-> **Mục đích:** Tài liệu quy chuẩn Design Tokens, Typography, Màu sắc, Bố cục và Thành phần Giao diện (UI Components) được trích xuất và đồng bộ trực tiếp từ thiết kế thực tế trên **Google Stitch** (Project ID: `1706229019122664463`).  
-> **Phiên bản:** 2.0.0 (Đã đồng bộ đầy đủ 7 màn hình Desktop và 3 màn hình Mobile 390px).
+> **CẢNH BÁO QUAN TRỌNG (2026-12-16):** Tài liệu Stitch v2.0 dưới đây (`#17324D` sidebar tối / `#006A62` xanh ngọc) **ĐÃ ĐƯỢC THAY THẾ BỞI DESIGN SYSTEM V5** (nền trắng chủ đạo + nhận diện Hải quan Việt Nam `#1B3461` Navy · `#F2C41D` Vàng · `#C62222` Đỏ · Sidebar sáng `#FFFFFF`).  
+> Nguồn chân lý hiện hành cho mọi thiết kế & phát triển UI là:
+> - Skill: `.agents/skills/talung-v5-design-system/SKILL.md`
+> - Tokens: `tailwind.config.ts` (`v5-*`), `src/app/globals.css` (`--v5-*`, `.v5-shell`), `src/components/v5/ui/*`
+> - Ràng buộc cơ học: `pnpm check:design`
+>
+> *Nội dung gốc v2.0 dưới đây chỉ giữ lại để tham khảo công thái học Mobile (touch target ≥ 44px, BottomNav, Table-to-Card).*
 
 ---
 

@@ -24,7 +24,11 @@ dist/
 *.cert
 *.pfx
 *mcp_config*.json
-.agents/
+.agents/*
+!.agents/skills/
+.agents/skills/*
+!.agents/skills/customs-official-forms-guard/
+!.agents/skills/talung-v5-design-system/
 credentials*.json
 secrets*.json
 *HANDOVER*.json
