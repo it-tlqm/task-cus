@@ -5,34 +5,23 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Bell,
-  BookOpenCheck,
-  Building2,
   CalendarCheck2,
-  CalendarDays,
-  CalendarOff,
-  CalendarRange,
   CheckCheck,
   ChevronDown,
   ChevronRight,
   CircleHelp,
   ClipboardList,
   FileBarChart2,
-  FileCog,
-  FileText,
-  FolderKanban,
   KeyRound,
   LayoutDashboard,
-  LifeBuoy,
-  ListChecks,
   LogOut,
   Menu,
   PanelLeft,
   PieChart,
-  PlusSquare,
+  Plus,
   Search,
   Settings2,
   ShieldCheck,
-  Users,
   UserCheck,
   X,
 } from "lucide-react";
@@ -41,6 +30,9 @@ import NotificationQuickView from "@/components/notifications/NotificationQuickV
 import CommandPalette from "@/components/layout/CommandPalette";
 import { ChangePasswordModal } from "@/components/ui/ChangePasswordModal";
 import { FeedbackButton } from "@/components/ui/FeedbackButton";
+import { V5SubNav } from "@/components/v5/V5SubNav";
+import { V5BottomNav } from "@/components/v5/V5BottomNav";
+import { GlobalQuickAddModal } from "@/components/v5/GlobalQuickAddModal";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/v5/ui/button";
 
@@ -49,58 +41,82 @@ type NavItem = {
   href: string;
   icon: React.ElementType;
   exact?: boolean;
+  /** Các tiền tố URL thuộc cùng không gian làm việc này để giữ sáng mục sidebar. */
+  matches?: string[];
   /** Mã quyền cần có (một trong các mã là đủ). Không khai báo = mọi người đều thấy. */
   permissions?: string[];
+  hideForRoles?: string[];
 };
 
 const NAV_SECTIONS: Array<{ label: string; items: NavItem[] }> = [
   {
-    label: "Điều hành",
+    label: "Không gian làm việc",
     items: [
-      { label: "Tổng quan", href: "/", icon: LayoutDashboard, exact: true },
-      { label: "Giao ban", href: "/v5/giao-ban", icon: FileBarChart2, exact: true, permissions: ["reports.view"] },
-      { label: "Nhập số liệu", href: "/v5/giao-ban/nhap", icon: PlusSquare },
-    ],
-  },
-  {
-    label: "Công việc",
-    items: [
-      { label: "Kế hoạch", href: "/plans", icon: CalendarDays, permissions: ["plans.view"] },
-      { label: "Việc của tôi", href: "/my-work", icon: UserCheck },
-      { label: "Giao việc", href: "/tasks", icon: ClipboardList, permissions: ["tasks.assign"] },
-      { label: "Duyệt & xác nhận", href: "/approvals", icon: CheckCheck, permissions: ["plans.approve"] },
-      { label: "Báo cáo", href: "/reports", icon: FileText, permissions: ["reports.view"] },
-      { label: "Kết quả tháng", href: "/monthly-results", icon: PieChart, permissions: ["reports.view"] },
-    ],
-  },
-  {
-    label: "Lịch, trực & nghỉ phép",
-    items: [
-      { label: "Lịch công tác", href: "/calendar", icon: CalendarRange },
-      { label: "Lịch trực", href: "/roster", icon: Users },
-    { label: "Chấm công", href: "/attendance", icon: CalendarCheck2 },
-      { label: "Nhật ký ca trực", href: "/routine", icon: BookOpenCheck },
-      { label: "Nghỉ phép", href: "/leaves", icon: CalendarOff },
+      {
+        label: "Tổng quan",
+        href: "/",
+        icon: LayoutDashboard,
+        exact: true,
+        matches: ["/", "/v5", "/dashboard"],
+        hideForRoles: ["SYSTEM_ADMIN"],
+      },
+      {
+        label: "Việc của tôi",
+        href: "/my-work",
+        icon: UserCheck,
+        matches: ["/my-work", "/routine"],
+        hideForRoles: ["SYSTEM_ADMIN"],
+      },
+      {
+        label: "Công việc & Kế hoạch",
+        href: "/tasks",
+        icon: ClipboardList,
+        matches: ["/tasks", "/plans", "/calendar", "/meetings", "/docs"],
+        hideForRoles: ["SYSTEM_ADMIN"],
+      },
+      {
+        label: "Duyệt & xác nhận",
+        href: "/approvals",
+        icon: CheckCheck,
+        matches: ["/approvals", "/work-item-reviews"],
+        permissions: ["plans.approve"],
+        hideForRoles: ["SYSTEM_ADMIN"],
+      },
+      {
+        label: "Giao ban & Số liệu",
+        href: "/v5/giao-ban",
+        icon: FileBarChart2,
+        matches: ["/v5/giao-ban", "/giao-ban"],
+        permissions: ["reports.view"],
+        hideForRoles: ["SYSTEM_ADMIN"],
+      },
+      {
+        label: "Trực & Chấm công",
+        href: "/attendance",
+        icon: CalendarCheck2,
+        matches: ["/attendance", "/roster", "/leaves"],
+        hideForRoles: ["SYSTEM_ADMIN"],
+      },
+      {
+        label: "KQ tháng & Báo cáo",
+        href: "/monthly-results",
+        icon: PieChart,
+        matches: ["/monthly-results", "/reports", "/products"],
+        permissions: ["reports.view"],
+        hideForRoles: ["SYSTEM_ADMIN"],
+      },
     ],
   },
   {
     label: "Quản trị",
     items: [
-      { label: "Tổng quan quản trị", href: "/admin", icon: ShieldCheck, permissions: ["org.manage", "users.manage", "catalog.manage", "audit.view", "system.config"] },
-      { label: "Tổ chức", href: "/admin/organization", icon: Building2, permissions: ["org.manage"] },
-      { label: "Phân quyền", href: "/admin/permissions", icon: ShieldCheck, permissions: ["users.manage"] },
-      { label: "Danh mục & sản phẩm", href: "/admin/catalog", icon: FolderKanban, permissions: ["catalog.manage"] },
-      { label: "Biểu mẫu", href: "/admin/forms", icon: FileCog, permissions: ["form.manage"] },
-      { label: "Phản hồi", href: "/admin/feedback", icon: ListChecks, permissions: ["users.manage", "system.config"] },
-      { label: "Giám sát", href: "/admin/supervisions", icon: UserCheck, permissions: ["plans.approve"] },
-      { label: "Nhật ký hệ thống", href: "/admin/audit", icon: FileText, permissions: ["audit.view"] },
-      { label: "Cấu hình hệ thống", href: "/admin/system", icon: Settings2, permissions: ["system.config"] },
-    ],
-  },
-  {
-    label: "Hỗ trợ",
-    items: [
-      { label: "Hướng dẫn", href: "/huong-dan", icon: CircleHelp },
+      {
+        label: "Quản trị hệ thống",
+        href: "/admin",
+        icon: ShieldCheck,
+        matches: ["/admin"],
+        permissions: ["org.manage", "users.manage", "catalog.manage", "form.manage", "audit.view", "system.config", "plans.approve"],
+      },
     ],
   },
 ];
@@ -134,11 +150,15 @@ const PAGE_TITLES: Array<[string, string]> = [
   ["/huong-dan", "Hướng dẫn"],
 ];
 
-function isActivePath(pathname: string, href: string, exact?: boolean): boolean {
-  if (pathname === href) return true;
-  if (exact) return false;
-  if (href === "/v5" || href === "/dashboard" || href === "/admin") return false;
-  return pathname.startsWith(`${href}/`);
+function isActiveItem(pathname: string, item: NavItem): boolean {
+  if (pathname === item.href) return true;
+  if (item.matches?.length) {
+    return item.matches.some((prefix) =>
+      prefix === "/" ? pathname === "/" : pathname === prefix || pathname.startsWith(`${prefix}/`)
+    );
+  }
+  if (item.exact) return false;
+  return pathname.startsWith(`${item.href}/`);
 }
 
 function SidebarNav({
@@ -156,13 +176,13 @@ function SidebarNav({
       {NAV_SECTIONS.map((section) => {
         const isCollapsed = !!collapsed[section.label];
         const items = section.items.filter((item) => {
-          if (item.href === "/routine" && user?.role === "UNIT_LEADER") return false;
+          if (item.hideForRoles?.includes(user?.role || "")) return false;
           if (!item.permissions?.length) return true;
           return item.permissions.some((permission) => canDo(user ?? null, permission));
         });
         if (items.length === 0) return null;
         return (
-          <div key={section.label} className="mb-2.5">
+          <div key={section.label} className="mb-3">
             <button
               type="button"
               onClick={() => setCollapsed((prev) => ({ ...prev, [section.label]: !prev[section.label] }))}
@@ -173,25 +193,25 @@ function SidebarNav({
               <ChevronDown className={cn("h-3 w-3 transition-transform", isCollapsed && "-rotate-90")} />
             </button>
             {!isCollapsed && (
-              <div className="mt-0.5 space-y-0.5">
+              <div className="mt-1 space-y-0.5">
                 {items.map((item) => {
                   const Icon = item.icon;
-                  const active = isActivePath(pathname, item.href, item.exact);
+                  const active = isActiveItem(pathname, item);
                   return (
                     <Link
                       key={item.label}
                       href={item.href}
                       onClick={onNavigate}
                       className={cn(
-                        "flex items-center gap-2 rounded-md px-2 py-1.5 text-[12px] transition-colors",
+                        "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[12.5px] transition-colors",
                         active
                           ? "bg-v5-accent-soft font-semibold text-v5-accent"
                           : "text-v5-muted hover:bg-v5-bg hover:text-v5-ink"
                       )}
                     >
-                      <Icon className="h-4 w-4" />
-                      <span className="flex-1">{item.label}</span>
-                      {active && <ChevronRight className="h-3.5 w-3.5" />}
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span className="flex-1 truncate">{item.label}</span>
+                      {active && <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
                     </Link>
                   );
                 })}
@@ -226,12 +246,6 @@ function UserCard({
 }) {
   return (
     <div className="border-t border-v5-line p-3">
-      <Link
-        href="/huong-dan"
-        className="mb-2 flex items-center gap-2 rounded-md px-2 py-1.5 text-[11px] text-v5-muted hover:bg-v5-bg hover:text-v5-ink"
-      >
-        <LifeBuoy className="h-3.5 w-3.5" /> Hướng dẫn & hỗ trợ
-      </Link>
       <div className="flex items-center gap-2 rounded-md border border-v5-line px-2 py-2">
         <div className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-v5-accent-soft text-[10px] font-bold text-v5-accent">
           {(user?.fullName || "HQ").slice(0, 2).toUpperCase()}
@@ -276,6 +290,7 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [today, setToday] = useState("");
@@ -302,11 +317,30 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setCommandOpen(true);
+        return;
+      }
+      if (
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "n" &&
+        user?.role !== "SYSTEM_ADMIN"
+      ) {
+        const tag = (document.activeElement?.tagName || "").toUpperCase();
+        const isEditable =
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          (document.activeElement as HTMLElement | null)?.isContentEditable;
+        if (!isEditable && !commandOpen && !notificationsOpen && !changePasswordOpen) {
+          event.preventDefault();
+          setQuickAddOpen(true);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [user?.role, commandOpen, notificationsOpen, changePasswordOpen]);
 
   useEffect(() => {
     const loadUnread = () => {
@@ -388,6 +422,17 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="ml-auto flex items-center gap-1.5">
+              {user && user.role !== "SYSTEM_ADMIN" && (
+                <Button
+                  size="sm"
+                  onClick={() => setQuickAddOpen(true)}
+                  title="Tạo nhanh công việc (phím tắt N)"
+                  className="h-8 gap-1 px-2.5 text-[11px]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Tạo nhanh</span>
+                </Button>
+              )}
               <button
                 type="button"
                 onClick={() => setCommandOpen(true)}
@@ -450,12 +495,15 @@ export function V5Shell({ children }: { children: React.ReactNode }) {
 
         <main
           data-tour="page-content"
-          className="mx-auto w-full max-w-[1760px] px-3 pb-8 pt-3 lg:px-5 lg:pt-4"
+          className="mx-auto w-full max-w-[1760px] px-3 pb-20 pt-3 lg:px-5 lg:pb-8 lg:pt-4"
         >
+          <V5SubNav user={user} />
           {children}
         </main>
       </div>
 
+      <V5BottomNav user={user} onOpenMenu={() => setMobileOpen(true)} />
+      <GlobalQuickAddModal open={quickAddOpen} onClose={() => setQuickAddOpen(false)} user={user} />
       <NotificationQuickView open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
       <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
       <ChangePasswordModal isOpen={changePasswordOpen} onClose={() => setChangePasswordOpen(false)} />
