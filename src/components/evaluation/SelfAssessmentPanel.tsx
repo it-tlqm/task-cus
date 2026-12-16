@@ -60,6 +60,7 @@ interface EvalView {
   permissions: {
     canEditSelf: boolean;
     canEditReviewerComment: boolean;
+    canDecideFinalGrade?: boolean;
     canSubmit: boolean;
     reason: string | null;
   };
@@ -217,7 +218,8 @@ export default function SelfAssessmentPanel({
           year,
           number,
           reviewerComment,
-          ...(finalGrade ? { finalGrade, finalGradeNote } : {}),
+          finalGrade: finalGrade || null,
+          finalGradeNote: finalGradeNote || null,
         }),
       });
       const json = await res.json().catch(() => null);
@@ -246,6 +248,11 @@ export default function SelfAssessmentPanel({
 
   const canEditSelf = data.permissions.canEditSelf;
   const canEditReviewer = data.permissions.canEditReviewerComment;
+  const canDecideFinalGrade = data.permissions.canDecideFinalGrade ?? canEditReviewer;
+  const displayedTaskScore =
+    taskResultScore !== null && taskResultScore !== undefined
+      ? taskResultScore
+      : data.taskResultScore;
   const totalCommon = COMMON_CRITERIA.reduce(
     (sum, c) => sum + (Number(criteriaScores[c.code]) || 0),
     0
@@ -359,9 +366,9 @@ export default function SelfAssessmentPanel({
           </p>
           <div className="rounded-lg border border-slate-200 p-2.5 bg-slate-50">
             <p className="text-sm font-bold text-slate-800">
-              {taskResultScore === null || taskResultScore === undefined
+              {displayedTaskScore === null || displayedTaskScore === undefined
                 ? "Chưa đủ căn cứ để tính điểm"
-                : taskResultScore}
+                : displayedTaskScore}
             </p>
             <p className="text-[10px] text-slate-500 mt-0.5">
               {data.isLeaderSubject
@@ -481,7 +488,7 @@ export default function SelfAssessmentPanel({
           </div>
 
           {/* Kết quả xếp loại CUỐI CÙNG — do cấp có thẩm quyền quyết định */}
-          {canEditReviewer && (
+          {canDecideFinalGrade ? (
             <div className="flex flex-col gap-1">
               <label className="text-[11px] font-semibold text-slate-600">
                 Kết quả xếp loại cuối cùng (quyết định của cấp thẩm quyền)
@@ -511,7 +518,13 @@ export default function SelfAssessmentPanel({
                 </p>
               )}
             </div>
-          )}
+          ) : data.finalGrade ? (
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2 text-[11px] text-emerald-800">
+              Kết quả xếp loại chính thức: <strong>{data.finalGrade}</strong>
+              {data.finalGradeAt ? " · " + new Date(data.finalGradeAt).toLocaleString("vi-VN") : ""}
+              {data.finalGradeNote ? ` · ${data.finalGradeNote}` : ""}
+            </div>
+          ) : null}
         </div>
 
         {/* ---------------- Ưu điểm / hạn chế ---------------- */}

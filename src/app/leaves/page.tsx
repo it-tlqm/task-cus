@@ -41,7 +41,7 @@ export default function LeavesPage() {
   const [rows, setRows] = useState<LeaveRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("");
-  const { canApprove } = usePermissions();
+  const { user, canApprove } = usePermissions();
 
   const [showModal, setShowModal] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -213,7 +213,7 @@ export default function LeavesPage() {
                 <span className={`px-2 py-0.5 rounded text-[11px] font-bold shrink-0 ${st.cls}`}>{st.text}</span>
               </div>
               <div className="flex flex-wrap gap-2">
-                {r.status === "PENDING" && canApprove && (
+                {r.status === "PENDING" && canApprove && r.person.id !== user?.personId && (
                   <>
                     <button onClick={() => handleReview(r.id, "APPROVE")} disabled={reviewing}
                       className="h-10 px-4 rounded-lg bg-v5-success text-white text-sm font-semibold disabled:opacity-50">

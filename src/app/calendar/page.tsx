@@ -176,7 +176,7 @@ export default function CalendarPage() {
             <Link key={t.id} href={`/tasks/${t.id}`} className="text-sm p-2 rounded-lg bg-v5-accent-soft border border-v5-line block hover:bg-v5-accent-soft">
               <span className="font-mono text-xs font-bold text-v5-accent">{t.code}</span>
               <span className="font-semibold"> {t.title}</span>
-              <span className="block text-xs text-v5-muted">{t.owner?.fullName || ""} · {t.status === "COMPLETED" ? "Đã xong" : "Chưa xong"}</span>
+              <span className="block text-xs text-v5-muted">{t.owner?.fullName || ""} · {t.status === "COMPLETED" || t.status === "DONE" ? "Đã xong" : "Chưa xong"}</span>
             </Link>
           ))}
           {selTasks.length === 0 && selLeaves.length === 0 && (

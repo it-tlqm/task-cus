@@ -21,10 +21,38 @@ function dayLabel(year: number, month: number, day: number) {
   return ["CN", "T2", "T3", "T4", "T5", "T6", "T7"][d.getDay()];
 }
 
+async function getDutyUnitId(personId: string) {
+  const today = new Date(`${todayInVietnam()}T00:00:00.000Z`);
+  const yesterday = new Date(today.getTime() - 86400000);
+  const handovers = await prisma.attendanceHandover.findMany({
+    where: {
+      OR: [
+        { date: today, fromPersonId: personId },
+        { date: yesterday, toPersonId: personId },
+      ],
+    },
+    select: { unitId: true, date: true },
+    orderBy: { updatedAt: "desc" },
+  });
+  const todayHandover = handovers.find((h) => h.date.getTime() === today.getTime());
+  const unitId = todayHandover?.unitId || handovers[0]?.unitId || null;
+  return unitId ? getRootUnitId(unitId) : null;
+}
+
 async function resolveUnitId(user: any, requested?: string | null) {
   const authorized = await getAuthorizedUnitIds(user);
-  const unitId = requested || user.unitId || (authorized === "ALL" ? "" : authorized[0]);
+  if (user.role === "STAFF") {
+    const dutyUnitId = await getDutyUnitId(user.personId);
+    if (dutyUnitId) return dutyUnitId;
+  }
+  let rootId: string | null = null;
+  if (user.role === "DEPARTMENT_LEADER") {
+    const root = await prisma.orgUnit.findFirst({ where: { parentId: null }, select: { id: true } });
+    rootId = root?.id || null;
+  }
+  const unitId = requested || rootId || user.unitId || (authorized === "ALL" ? "" : authorized[0]);
   if (!unitId) return null;
+  if (rootId && unitId === rootId) return unitId;
   if (authorized !== "ALL" && !authorized.includes(unitId)) return null;
   return unitId;
 }

@@ -466,7 +466,9 @@ async function loadAssessmentRows(
       month && month.commonCriteriaScore !== null && month.taskResultScore !== null
         ? month.commonCriteriaScore + month.taskResultScore
         : null;
-    const grade = a ? a.finalGrade || a.selfGradeChoice || a.selfGradeSuggestion || "" : "";
+    // Chỉ in quyết định xếp loại chính thức của cấp có thẩm quyền (CV 2431),
+    // tuyệt đối không lấy tự đề xuất (selfGradeChoice) thay cho finalGrade.
+    const grade = a?.finalGrade || "";
     return {
       personId: person.id,
       fullName: person.fullName,

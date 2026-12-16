@@ -202,6 +202,9 @@ export async function PATCH(req: NextRequest) {
     if (!current) return jsonError("Đơn không tồn tại", 404);
 
     if (action === "APPROVE" || action === "REJECT") {
+      if (current.personId === user.personId) {
+        return jsonError("Bạn không thể tự duyệt đơn nghỉ của chính mình", 403);
+      }
       const ok = await canReview(user, current.personId);
       if (!ok) return jsonError("Chỉ lãnh đạo phụ trách mới được duyệt đơn này", 403);
       if (current.status !== "PENDING") {

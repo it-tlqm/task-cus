@@ -125,6 +125,8 @@ export async function computeScoreForPeriod(params: {
   const seenTask = new Set<string>();
 
   for (const r of results) {
+    // Phần việc phối hợp đã xác nhận chỉ ghi nhận trong KQ tháng, không tính điểm QĐ1277.
+    if (r.subjectKind === "TASK_COLLABORATOR") continue;
     // Chống tính trùng: cùng đầu việc / cùng nhiệm vụ chỉ tính 1 lần.
     if (r.workItemId) {
       if (seenWorkItem.has(r.workItemId)) {

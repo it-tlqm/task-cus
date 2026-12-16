@@ -329,6 +329,13 @@ export async function POST(req: NextRequest) {
         const result = await prisma.attendanceEntry.deleteMany({
           where: { sheetId: sheet.id, date, personId: { in: personIds } },
         });
+        await recordAuditEvent({
+          actorId: user.id,
+          action: "ATTENDANCE_BULK_CLEAR_DAY",
+          resourceType: "AttendanceSheet",
+          resourceId: sheet.id,
+          newData: { date: dateStr, unitId: sheetUnitId, month, year, count: result.count },
+        });
         return NextResponse.json({ success: true, count: result.count });
       }
 
@@ -353,6 +360,13 @@ export async function POST(req: NextRequest) {
             skipDuplicates: true,
           });
         }
+        await recordAuditEvent({
+          actorId: user.id,
+          action: "ATTENDANCE_BULK_MARK_ALL",
+          resourceType: "AttendanceSheet",
+          resourceId: sheet.id,
+          newData: { date: dateStr, symbol, unitId: sheetUnitId, month, year, count: targets.length, skipped: existingIds.size },
+        });
         return NextResponse.json({ success: true, count: targets.length, skipped: existingIds.size });
       }
 
@@ -383,6 +397,13 @@ export async function POST(req: NextRequest) {
             skipDuplicates: true,
           });
         }
+        await recordAuditEvent({
+          actorId: user.id,
+          action: "ATTENDANCE_BULK_COPY_DAY",
+          resourceType: "AttendanceSheet",
+          resourceId: sheet.id,
+          newData: { date: dateStr, fromDate: isoDate(fromDate), unitId: sheetUnitId, month, year, count: targets.length, skipped: existingIds.size },
+        });
         return NextResponse.json({ success: true, count: targets.length, skipped: existingIds.size });
       }
 
@@ -417,6 +438,13 @@ export async function POST(req: NextRequest) {
             }),
           ),
         );
+        await recordAuditEvent({
+          actorId: user.id,
+          action: "ATTENDANCE_BULK_APPLY_LEAVES",
+          resourceType: "AttendanceSheet",
+          resourceId: sheet.id,
+          newData: { date: dateStr, unitId: sheetUnitId, month, year, count: leaves.length },
+        });
         return NextResponse.json({ success: true, count: leaves.length });
       }
     }
@@ -470,6 +498,13 @@ export async function POST(req: NextRequest) {
             ),
           );
         }
+        await recordAuditEvent({
+          actorId: user.id,
+          action: "ATTENDANCE_BULK_PAINT",
+          resourceType: "AttendanceSheet",
+          resourceId: sheet.id,
+          newData: { unitId: sheetUnitId, month, year, upserts: upserts.length, deletes: deletes.length },
+        });
         return NextResponse.json({ success: true, count: upserts.length + deletes.length });
       }
 
@@ -491,6 +526,13 @@ export async function POST(req: NextRequest) {
       if (symbol === null) {
         const result = await prisma.attendanceEntry.deleteMany({
           where: { sheetId: sheet.id, personId: { in: personIds }, date: { in: dates } },
+        });
+        await recordAuditEvent({
+          actorId: user.id,
+          action: "ATTENDANCE_BULK_RANGE_FILL",
+          resourceType: "AttendanceSheet",
+          resourceId: sheet.id,
+          newData: { fromDate: isoDate(from), toDate: isoDate(to), symbol: null, unitId: sheetUnitId, month, year, count: result.count },
         });
         return NextResponse.json({ success: true, count: result.count });
       }
@@ -515,6 +557,13 @@ export async function POST(req: NextRequest) {
           }
         }
         if (data.length) await prisma.attendanceEntry.createMany({ data, skipDuplicates: true });
+        await recordAuditEvent({
+          actorId: user.id,
+          action: "ATTENDANCE_BULK_RANGE_FILL",
+          resourceType: "AttendanceSheet",
+          resourceId: sheet.id,
+          newData: { fromDate: isoDate(from), toDate: isoDate(to), symbol, onlyBlank: true, unitId: sheetUnitId, month, year, count: data.length },
+        });
         return NextResponse.json({ success: true, count: data.length });
       }
 
@@ -534,6 +583,13 @@ export async function POST(req: NextRequest) {
           ),
         );
       }
+      await recordAuditEvent({
+        actorId: user.id,
+        action: "ATTENDANCE_BULK_RANGE_FILL",
+        resourceType: "AttendanceSheet",
+        resourceId: sheet.id,
+        newData: { fromDate: isoDate(from), toDate: isoDate(to), symbol, onlyBlank: false, unitId: sheetUnitId, month, year, count: data.length },
+      });
       return NextResponse.json({ success: true, count: data.length });
     }
 
@@ -600,7 +656,7 @@ export async function POST(req: NextRequest) {
       if (!personId || !["A", "B", "C", ""].includes(grade)) {
         return jsonError("Xếp loại không hợp lệ", 400);
       }
-      if (user.role !== "UNIT_LEADER" && personId === user.personId) {
+      if (personId === user.personId) {
         return jsonError("Không thể tự xếp loại chấm công cho chính mình", 403);
       }
       const person = await prisma.person.findFirst({

@@ -17,6 +17,9 @@ import { SessionUser } from "../auth";
 import { getAuthorizedUnitIds } from "../guard";
 import { recordAuditEvent } from "../audit";
 import { normalizeCommonCriteriaDetail } from "@/config/evaluation-criteria";
+import { computeScoreForPeriod } from "../scoring";
+import { BANG1_FORMULA_VERSION } from "../scoring/bang1";
+import { computeLeaderDimensions } from "../scoring/leader-average";
 
 export type EvaluationPeriodType = "MONTH" | "QUARTER";
 
@@ -170,6 +173,7 @@ export interface AssessmentView {
   permissions: {
     canEditSelf: boolean;
     canEditReviewerComment: boolean;
+    canDecideFinalGrade: boolean;
     canSubmit: boolean;
     reason: string | null;
   };
@@ -192,6 +196,183 @@ function buildSuggestions(input: {
         "Chưa có bảng ngưỡng điểm → mức xếp loại được phê duyệt — hệ thống KHÔNG tự gợi ý mức xếp loại.",
     },
   };
+}
+
+/**
+ * Tính điểm kết quả thực hiện nhiệm vụ (thang 70) thuần phía máy chủ.
+ * - Khóa cứng tháng 9/2026 (quyết định 29/10/2026: không tính lại tháng 9/2026).
+ * - Cán bộ không giữ chức vụ lãnh đạo: lấy `score70` từ bộ máy tính Bảng 1.
+ * - Lãnh đạo (01B/02B): bình quân 6 tiêu chí (a, b, c đệ quy từ cấp dưới + d, đ, e tự chấm) × 70 / 100.
+ * - Thiếu căn cứ → trả `null`, tuyệt đối không bịa số 0.
+ */
+async function computeAuthoritativeTaskResultScore(params: {
+  subjectPersonId: string;
+  periodType: EvaluationPeriodType;
+  periodYear: number;
+  periodNumber: number;
+  isLeaderSubject: boolean;
+  leaderD: number | null;
+  leaderDD: number | null;
+  leaderE: number | null;
+}): Promise<number | null> {
+  const { subjectPersonId, periodType, periodYear, periodNumber, isLeaderSubject } = params;
+  // Quyết định 29/10/2026: KHÔNG tính lại tháng 9/2026.
+  if (periodType === "MONTH" && periodYear === 2026 && periodNumber === 9) {
+    return null;
+  }
+
+  if (!isLeaderSubject) {
+    const comp = await computeScoreForPeriod({
+      personId: subjectPersonId,
+      periodType,
+      periodYear,
+      periodNumber,
+    });
+    const score70 = comp.ratios.score70;
+    if (score70 === null || score70 === undefined || !Number.isFinite(score70)) {
+      return null;
+    }
+    return Math.round(score70 * 100) / 100;
+  }
+
+  const res = await computeLeaderDimensions(
+    subjectPersonId,
+    periodType,
+    periodYear,
+    periodNumber,
+    async (pid) => {
+      const c = await computeScoreForPeriod({
+        personId: pid,
+        periodType,
+        periodYear,
+        periodNumber,
+      });
+      return { a: c.ratios.a, b: c.ratios.b, c: c.ratios.c };
+    }
+  );
+
+  let d = params.leaderD;
+  let dd = params.leaderDD;
+  let e = params.leaderE;
+  if (periodType === "QUARTER" && (d === null || dd === null || e === null)) {
+    const months = [(periodNumber - 1) * 3 + 1, (periodNumber - 1) * 3 + 2, (periodNumber - 1) * 3 + 3];
+    const monthly = await prisma.evaluationAssessment.findMany({
+      where: {
+        subjectPersonId,
+        periodType: "MONTH",
+        periodYear,
+        periodNumber: { in: months },
+      },
+      select: { leaderD: true, leaderDD: true, leaderE: true },
+    });
+    const avgOf = (key: "leaderD" | "leaderDD" | "leaderE") => {
+      const vals = monthly.map((m) => m[key]).filter((v): v is number => typeof v === "number");
+      return vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null;
+    };
+    d = d ?? avgOf("leaderD");
+    dd = dd ?? avgOf("leaderDD");
+    e = e ?? avgOf("leaderE");
+  }
+
+  const a = res.dimensions.a.value;
+  const b = res.dimensions.b.value;
+  const c = res.dimensions.c.value;
+  if (a === null || b === null || c === null || d === null || dd === null || e === null) {
+    return null;
+  }
+  const avg6 = (a + b + c + d + dd + e) / 6;
+  return Math.round(((avg6 * 70) / 100) * 100) / 100;
+}
+
+/**
+ * Đọc phiếu đánh giá ở chế độ CHỈ ĐỌC (không tạo bản ghi rỗng trên DB khi chỉ xem).
+ * Trả về bản nháp ảo khi chưa từng lưu phiếu cho kỳ này.
+ */
+export async function getAssessmentReadOnly(
+  subjectPersonId: string,
+  periodType: EvaluationPeriodType,
+  periodYear: number,
+  periodNumber: number,
+  actorAccountId: string
+): Promise<AssessmentView> {
+  const rec = await prisma.evaluationAssessment.findUnique({
+    where: {
+      subjectPersonId_periodType_periodYear_periodNumber: {
+        subjectPersonId,
+        periodType,
+        periodYear,
+        periodNumber,
+      },
+    },
+  });
+
+  const isLeaderSubject =
+    (rec?.isLeaderSubject ?? false) || (await resolveIsLeaderSubject(subjectPersonId));
+  const person = await prisma.person.findUnique({
+    where: { id: subjectPersonId },
+    select: { fullName: true },
+  });
+
+  const liveTaskScore =
+    rec && rec.taskResultScore !== null && rec.taskResultScore !== undefined
+      ? rec.taskResultScore
+      : await computeAuthoritativeTaskResultScore({
+          subjectPersonId,
+          periodType,
+          periodYear,
+          periodNumber,
+          isLeaderSubject,
+          leaderD: rec?.leaderD ?? null,
+          leaderDD: rec?.leaderDD ?? null,
+          leaderE: rec?.leaderE ?? null,
+        });
+
+  if (rec) {
+    const enriched = {
+      ...rec,
+      isLeaderSubject,
+      taskResultScore: liveTaskScore,
+    };
+    const view = toView(enriched, person?.fullName ?? "", actorAccountId);
+    view.gradeReference = await loadGradeReference();
+    return view;
+  }
+
+  const now = new Date();
+  const virtualRec = {
+    id: "",
+    subjectPersonId,
+    periodType,
+    periodYear,
+    periodNumber,
+    roleAtPeriod: null,
+    isLeaderSubject,
+    commonCriteriaSuggested: null,
+    commonCriteriaScore: null,
+    commonCriteriaDetail: null,
+    leaderD: null,
+    leaderDD: null,
+    leaderE: null,
+    taskResultScore: liveTaskScore,
+    selfGradeSuggestion: null,
+    selfGradeChoice: null,
+    finalGrade: null,
+    finalGradeById: null,
+    finalGradeAt: null,
+    finalGradeNote: null,
+    strengths: null,
+    weaknesses: null,
+    reviewerComment: null,
+    reviewerId: null,
+    reviewTimestamp: null,
+    evaluationStatus: EVALUATION_STATUS.DRAFT,
+    formulaVersion: liveTaskScore !== null ? BANG1_FORMULA_VERSION : null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const view = toView(virtualRec, person?.fullName ?? "", actorAccountId);
+  view.gradeReference = await loadGradeReference();
+  return view;
 }
 
 /** Lấy phiếu đánh giá (tạo nếu chưa có) cho 1 người trong 1 kỳ. */
@@ -311,6 +492,7 @@ function toView(rec: any, subjectName: string, actorAccountId: string): Assessme
     permissions: {
       canEditSelf: true, // quyền cụ thể được kiểm tra ở tầng API
       canEditReviewerComment: false,
+      canDecideFinalGrade: false,
       canSubmit: true,
       reason: null,
     },
@@ -371,13 +553,22 @@ export async function saveAssessment(
     },
   });
 
-  // Nhận xét của lãnh đạo: CHỈ lãnh đạo mới được sửa.
-  if (input.reviewerComment !== undefined && !isReviewer) {
-    return {
-      success: false,
-      status: 403,
-      error: "Chỉ lãnh đạo trong phạm vi mới được ghi nhận xét đánh giá",
-    };
+  // Nhận xét của lãnh đạo: CHỈ lãnh đạo trong phạm vi mới được sửa và KHÔNG được tự nhận xét chính mình.
+  if (input.reviewerComment !== undefined) {
+    if (isSelf) {
+      return {
+        success: false,
+        status: 403,
+        error: "Không thể tự ghi nhận xét đánh giá cho chính mình",
+      };
+    }
+    if (!isReviewer) {
+      return {
+        success: false,
+        status: 403,
+        error: "Chỉ lãnh đạo trong phạm vi mới được ghi nhận xét đánh giá",
+      };
+    }
   }
   // Điểm tiêu chí chung, ưu điểm/hạn chế, xếp loại: phần TỰ ĐÁNH GIÁ của cán bộ.
   if (
@@ -438,9 +629,29 @@ export async function saveAssessment(
     }
     data[key] = n;
   }
-  if (input.taskResultScore !== undefined) {
-    data.taskResultScore =
-      input.taskResultScore === null ? null : Number(input.taskResultScore);
+  // Điểm kết quả thực hiện nhiệm vụ (thang 70) luôn được tính thuần phía máy chủ
+  // từ bộ máy tính Bảng 1 / 6 tiêu chí lãnh đạo — tuyệt đối bỏ qua giá trị client gửi lên.
+  const effectiveIsLeader =
+    input.isLeaderSubject !== undefined
+      ? !!input.isLeaderSubject
+      : existing?.isLeaderSubject || (await resolveIsLeaderSubject(input.subjectPersonId));
+  const isLockedSep2026 =
+    input.periodType === "MONTH" && input.periodYear === 2026 && input.periodNumber === 9;
+  if (!isLockedSep2026) {
+    const computedTaskScore = await computeAuthoritativeTaskResultScore({
+      subjectPersonId,
+      periodType: input.periodType,
+      periodYear: input.periodYear,
+      periodNumber: input.periodNumber,
+      isLeaderSubject: effectiveIsLeader,
+      leaderD: data.leaderD !== undefined ? data.leaderD : existing?.leaderD ?? null,
+      leaderDD: data.leaderDD !== undefined ? data.leaderDD : existing?.leaderDD ?? null,
+      leaderE: data.leaderE !== undefined ? data.leaderE : existing?.leaderE ?? null,
+    });
+    if (computedTaskScore !== null) {
+      data.taskResultScore = computedTaskScore;
+      data.formulaVersion = BANG1_FORMULA_VERSION;
+    }
   }
   if (input.selfGradeChoice !== undefined) {
     if (input.selfGradeChoice === null || input.selfGradeChoice === "") {
@@ -456,8 +667,15 @@ export async function saveAssessment(
     }
   }
   if (input.strengths !== undefined) data.strengths = input.strengths || null;
-  // Kết quả xếp loại CUỐI CÙNG — chỉ cấp có thẩm quyền trong phạm vi mới quyết định.
+  // Kết quả xếp loại CUỐI CÙNG — chỉ cấp có thẩm quyền trong phạm vi mới quyết định và KHÔNG tự duyệt chính mình.
   if (input.finalGrade !== undefined) {
+    if (isSelf) {
+      return {
+        success: false,
+        status: 403,
+        error: "Không thể tự quyết định mức xếp loại cuối cùng cho chính mình",
+      };
+    }
     if (!isReviewer) {
       return {
         success: false,
@@ -493,8 +711,7 @@ export async function saveAssessment(
   // Tắt quy trình duyệt phiếu đánh giá: không ghi nhận trạng thái trình/chốt.
   // Trạng thái cũ vẫn được giữ để tra cứu lịch sử.
   if (input.roleAtPeriod !== undefined) data.roleAtPeriod = input.roleAtPeriod || null;
-  if (input.isLeaderSubject !== undefined) data.isLeaderSubject = !!input.isLeaderSubject;
-  else data.isLeaderSubject = await resolveIsLeaderSubject(input.subjectPersonId);
+  data.isLeaderSubject = effectiveIsLeader;
 
   if (Object.keys(data).length === 0) {
     return { success: false, status: 400, error: "Không có nội dung cần lưu" };

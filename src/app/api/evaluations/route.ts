@@ -4,7 +4,7 @@ import { authenticateRequest } from "@/server/auth";
 import { jsonError } from "@/server/guard";
 import { recordAuditEvent } from "@/server/audit";
 import {
-  getOrCreateAssessment,
+  getAssessmentReadOnly,
   isReviewerFor,
   saveAssessment,
   SELF_GRADE_OPTIONS,
@@ -49,7 +49,7 @@ export async function GET(req: NextRequest) {
       return jsonError("Bạn không có quyền xem phiếu đánh giá của cán bộ này", 403);
     }
 
-    const view = await getOrCreateAssessment(
+    const view = await getAssessmentReadOnly(
       personId,
       periodType,
       periodYear,
@@ -57,11 +57,13 @@ export async function GET(req: NextRequest) {
       user.id
     );
 
-    // Gắn quyền thao tác cho người đang xem.
+    // Gắn quyền thao tác cho người đang xem (chặn tự nhận xét / tự xếp loại chính mình).
+    const canReviewSubject = isReviewer && !isSelf;
     view.permissions = {
       canEditSelf: isSelf,
-      canEditReviewerComment: isReviewer,
-      canSubmit: isSelf || isReviewer,
+      canEditReviewerComment: canReviewSubject,
+      canDecideFinalGrade: canReviewSubject,
+      canSubmit: isSelf || canReviewSubject,
       reason: null,
     };
 
@@ -105,7 +107,6 @@ export async function POST(req: NextRequest) {
       leaderD: body.leaderD === undefined ? undefined : body.leaderD,
       leaderDD: body.leaderDD === undefined ? undefined : body.leaderDD,
       leaderE: body.leaderE === undefined ? undefined : body.leaderE,
-      taskResultScore: body.taskResultScore === undefined ? undefined : body.taskResultScore,
       selfGradeChoice: body.selfGradeChoice === undefined ? undefined : body.selfGradeChoice,
       strengths: body.strengths === undefined ? undefined : body.strengths,
       weaknesses: body.weaknesses === undefined ? undefined : body.weaknesses,

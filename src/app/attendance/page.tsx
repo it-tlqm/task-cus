@@ -64,6 +64,7 @@ interface AttendanceData {
   handovers: AttendanceHandover[];
   leaves?: AttendanceLeave[];
   canEdit: boolean;
+  canGrade?: boolean;
   canHandover?: boolean;
   locked?: boolean;
 }
@@ -125,6 +126,7 @@ export default function AttendancePage() {
   const pendingRef = useRef(pending);
 
   const canEdit = !!data?.canEdit;
+  const canGrade = !!data?.canGrade;
   const canHandover = data?.canHandover ?? true;
   const locked = !!data?.locked;
 
@@ -893,7 +895,7 @@ export default function AttendancePage() {
                       })}
                       <td className="px-1 py-1.5 text-center text-[12px] font-bold text-v5-ink">{total}</td>
                       <td className="px-1 py-1.5 text-center">
-                        {canEdit ? (
+                        {canGrade && person.id !== user?.personId ? (
                           <select
                             value={grade?.grade || ""}
                             onChange={(e) => saveGrade(person.id, e.target.value, grade?.reason || "")}
@@ -909,7 +911,7 @@ export default function AttendancePage() {
                         )}
                       </td>
                       <td className="px-1 py-1.5">
-                        {canEdit ? (
+                        {canGrade && person.id !== user?.personId ? (
                           <input
                             defaultValue={grade?.reason || ""}
                             onBlur={(e) => {

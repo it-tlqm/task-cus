@@ -139,10 +139,13 @@ for (const marker of [
   }
 }
 
-// Known P0 compliance ratchet (warn until Phase 0 fixes line 469, then promote to error)
-if (official.includes("a.finalGrade || a.selfGradeChoice")) {
-  warnings.push(
-    "KNOWN P0 DEBT (Phase 0 target): src/server/official-reports.ts still falls back from finalGrade to selfGradeChoice on Report 2D."
+// Hard P0 compliance ratchet: Report 2D MUST NEVER substitute self-grade for official finalGrade
+if (
+  official.includes("a.finalGrade || a.selfGradeChoice") ||
+  official.includes("selfGradeSuggestion")
+) {
+  errors.push(
+    "src/server/official-reports.ts MUST NOT fall back from finalGrade to selfGradeChoice/selfGradeSuggestion on Report 2D."
   );
 }
 
